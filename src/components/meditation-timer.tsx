@@ -25,10 +25,16 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { canonicalizeAppRoute } from "@bodhi/core/navigation";
 import { BodhiLogo } from "@/components/bodhi-logo";
 import { BreathingPractice } from "@/components/breathing-practice";
 import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
+import {
+  useAppNavigation,
+  useOverlayHistory,
+  useSessionBackGuard,
+} from "@/components/navigation-provider";
 import { PresetStrip } from "@/components/preset-strip";
 import {
   SoundPickerSheet,
@@ -37,6 +43,7 @@ import {
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
 import { MeditationAudioEngine } from "@/lib/audio/engine";
 import type { AmbientSoundId, BellSoundId } from "@/lib/audio/sounds";
+import { getBreathingPreferencesSnapshot } from "@/lib/breathing/preferences";
 import {
   saveMeditationSession,
   updateMeditationSessionNote,
@@ -114,6 +121,7 @@ export function MeditationTimer({
   onSessionUpdated,
 }: MeditationTimerProps) {
   const { m } = useI18n();
+  const { route, navigate } = useAppNavigation();
   // Persisted setup preferences (SSR-safe via useSyncExternalStore)
   const prefs = useSyncExternalStore(
     subscribeTimerPreferences,
@@ -135,9 +143,19 @@ export function MeditationTimer({
     ambientVolume,
   } = prefs;
 
-  // V9 Guided Breathing sub-mode state
-  const [isBreathingMode, setIsBreathingMode] = useState<boolean>(false);
+  // V9 Guided Breathing sub-mode derived from browser navigation route
+  const isBreathingMode =
+    route.tab === "timer" && route.timerMode === "breathe";
   const [isBreathingActive, setIsBreathingActive] = useState<boolean>(false);
+
+  // Keep persisted openEnded preference aligned when navigating Back/Forward between timed and open
+  useEffect(() => {
+    if (route.tab !== "timer" || route.timerMode === "breathe") return;
+    const expectedOpenEnded = route.timerMode === "open";
+    if (openEnded !== expectedOpenEnded) {
+      updateTimerPreferences({ openEnded: expectedOpenEnded });
+    }
+  }, [openEnded, route.tab, route.timerMode]);
 
   const [isAmbientMuted, setIsAmbientMuted] = useState<boolean>(false);
   const [previewingSoundId, setPreviewingSoundId] =
@@ -832,20 +850,118 @@ export function MeditationTimer({
       skipDurationBlurCommitRef.current = true;
       setIsEditingDuration(false);
       if (nextSubMode === "breathe") {
-        setIsBreathingMode(true);
+        const currentBreathMode = getBreathingPreferencesSnapshot().mode;
+        navigate(
+          canonicalizeAppRoute({
+            tab: "timer",
+            timerMode: "breathe",
+            breathingMode: currentBreathMode,
+          })
+        );
         return;
       }
-      setIsBreathingMode(false);
       updateTimerPreferences({ openEnded: nextSubMode === "open" });
+      navigate(
+        canonicalizeAppRoute({
+          tab: "timer",
+          timerMode: nextSubMode,
+        })
+      );
     },
-    [stopPreview]
+    [navigate, stopPreview]
   );
 
   const handleContinueFromBreathing = useCallback(() => {
-    setIsBreathingMode(false);
     setIsBreathingActive(false);
+    navigate(
+      canonicalizeAppRoute({
+        tab: "timer",
+        timerMode: openEnded ? "open" : "timed",
+      })
+    );
     handleStart();
-  }, [handleStart]);
+  }, [handleStart, navigate, openEnded]);
+
+  // Register SoundPickerSheet with browser Back navigation (closes on Back, never reopens on Forward)
+  useOverlayHistory(
+    !isBreathingMode && phase === "idle" && activeSoundSheet
+      ? `timer-sound:${activeSoundSheet}`
+      : null,
+    handleCloseSoundSheet
+  );
+
+  // Smart active-session Back guard: wake Zen Dim first, show EarlyFinishCard if >= 10s, or exit cleanly
+  const handleTimerBackRequest = useCallback((): "intercepted" | "allow" => {
+    if (isDimmed) {
+      setIsDimmed(false);
+      return "intercepted";
+    }
+    if (earlyStopElapsedSec !== null) {
+      return "intercepted";
+    }
+    if (phase === "completed") {
+      resetToIdle();
+      return "allow";
+    }
+
+    const isActiveMeditation =
+      phase === "running" ||
+      (phase === "paused" && pausedFromPhase === "running");
+    if (!isActiveMeditation) {
+      resetToIdle();
+      return "allow";
+    }
+
+    let elapsedSec = 0;
+    if (openEnded) {
+      const liveElapsed = getLiveOpenElapsedMs();
+      elapsedSec = Math.floor(liveElapsed / 1000);
+      if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+        openAccumulatedMsRef.current = liveElapsed;
+        openSegmentStartRef.current = null;
+        setOpenElapsedMs(liveElapsed);
+      }
+    } else {
+      const currentRemaining =
+        endTimeRef.current !== null
+          ? computeRemainingMs(endTimeRef.current, Date.now())
+          : remainingMs;
+      elapsedSec = Math.floor(
+        computeElapsedMs(totalSessionMs, currentRemaining) / 1000
+      );
+      if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+        endTimeRef.current = null;
+        setRemainingMs(currentRemaining);
+      }
+    }
+
+    if (elapsedSec < MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+      resetToIdle();
+      return "allow";
+    }
+
+    setPausedFromPhase("running");
+    setPhase("paused");
+    audioRef.current?.stopAmbient(0.4);
+    setEarlyStopElapsedSec(elapsedSec);
+    return "intercepted";
+  }, [
+    earlyStopElapsedSec,
+    getLiveOpenElapsedMs,
+    isDimmed,
+    openEnded,
+    pausedFromPhase,
+    phase,
+    remainingMs,
+    resetToIdle,
+    totalSessionMs,
+  ]);
+
+  useSessionBackGuard(
+    !isBreathingMode && phase !== "idle",
+    true,
+    handleTimerBackRequest
+  );
 
   const activeSubMode: PracticeSubMode = isBreathingMode
     ? "breathe"
@@ -943,8 +1059,15 @@ export function MeditationTimer({
       setIsEditingDuration(false);
       updateTimerPreferences(preset.preferences);
       setRemainingMs(preset.preferences.durationMinutes * 60 * 1000);
+      navigate(
+        canonicalizeAppRoute({
+          tab: "timer",
+          timerMode: preset.preferences.openEnded ? "open" : "timed",
+        }),
+        { replace: true }
+      );
     },
-    [stopPreview]
+    [navigate, stopPreview]
   );
 
   const handleCreatePreset = useCallback(
@@ -1427,15 +1550,18 @@ export function MeditationTimer({
                 {earlyStopElapsedSec !== null ? (
                   <EarlyFinishCard
                     title={
-                      openEnded
-                        ? m.timer.finishOpenTitle
-                        : m.timer.savePartialTitle
+                      !isAuthenticated
+                        ? m.timer.endSessionTitle
+                        : openEnded
+                          ? m.timer.finishOpenTitle
+                          : m.timer.savePartialTitle
                     }
                     subtitle={m.timer.meditatedFor(
                       formatSessionDuration(earlyStopElapsedSec)
                     )}
                     noteValue={noteInput}
                     isSaving={isSavingEarlyStop}
+                    canSave={isAuthenticated}
                     onChangeNote={setNoteInput}
                     onDiscard={resetToIdle}
                     onSave={() => void handleSaveEarlyStop()}

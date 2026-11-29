@@ -41,7 +41,10 @@
     "./i18n/messages/pt-br": "./src/i18n/messages/pt-br.ts",
     "./i18n/messages/es": "./src/i18n/messages/es.ts",
     "./theme": "./src/theme/tokens.ts",
-    "./api": "./src/api/client.ts"
+    "./api": "./src/api/client.ts",
+    "./navigation": "./src/navigation/index.ts",
+    "./navigation/routes": "./src/navigation/routes.ts",
+    "./navigation/swipe": "./src/navigation/swipe.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

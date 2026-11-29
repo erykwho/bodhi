@@ -24,6 +24,7 @@ import {
   VolumeX,
   Wind,
 } from "lucide-react";
+import { canonicalizeAppRoute } from "@bodhi/core/navigation";
 import { BodhiLogo } from "@/components/bodhi-logo";
 import {
   BreathingSheet,
@@ -31,6 +32,11 @@ import {
 } from "@/components/breathing-sheet";
 import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
+import {
+  useAppNavigation,
+  useOverlayHistory,
+  useSessionBackGuard,
+} from "@/components/navigation-provider";
 import { RetentionBreathing } from "@/components/retention-breathing";
 import { SoundPickerSheet } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
@@ -116,11 +122,27 @@ interface BreathingPracticeProps {
 
 export function BreathingPractice(props: BreathingPracticeProps) {
   const { m } = useI18n();
+  const { route, navigate } = useAppNavigation();
   const prefs = useSyncExternalStore(
     subscribeBreathingPreferences,
     getBreathingPreferencesSnapshot,
     getBreathingPreferencesServerSnapshot
   );
+
+  const activeBreathMode =
+    route.tab === "timer" && route.timerMode === "breathe"
+      ? route.breathingMode
+      : prefs.mode;
+
+  useEffect(() => {
+    if (
+      route.tab === "timer" &&
+      route.timerMode === "breathe" &&
+      prefs.mode !== route.breathingMode
+    ) {
+      updateBreathingPreferences({ mode: route.breathingMode });
+    }
+  }, [prefs.mode, route.breathingMode, route.tab, route.timerMode]);
 
   const modeToggle = (
     <div
@@ -134,14 +156,23 @@ export function BreathingPractice(props: BreathingPracticeProps) {
           { id: "retention", label: m.breathing.modeRetention },
         ] as const
       ).map((option) => {
-        const isSelected = prefs.mode === option.id;
+        const isSelected = activeBreathMode === option.id;
         return (
           <button
             key={option.id}
             type="button"
             role="tab"
             aria-selected={isSelected}
-            onClick={() => updateBreathingPreferences({ mode: option.id })}
+            onClick={() => {
+              updateBreathingPreferences({ mode: option.id });
+              navigate(
+                canonicalizeAppRoute({
+                  tab: "timer",
+                  timerMode: "breathe",
+                  breathingMode: option.id,
+                })
+              );
+            }}
             className={`rounded-full px-3.5 py-1 text-xs font-medium transition-all ${
               isSelected
                 ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -155,7 +186,7 @@ export function BreathingPractice(props: BreathingPracticeProps) {
     </div>
   );
 
-  if (prefs.mode === "retention") {
+  if (activeBreathMode === "retention") {
     return <RetentionBreathing modeToggle={modeToggle} {...props} />;
   }
 
@@ -585,6 +616,66 @@ function RhythmicBreathingPractice({
     resetToIdle();
   }, [getLiveElapsedMs, isAuthenticated, resetToIdle]);
 
+  const openOverlayId =
+    sessionPhase === "idle"
+      ? activeBreathingSheet
+        ? `breathing-sheet:${activeBreathingSheet}`
+        : isSoundSheetOpen
+          ? "breathing-sound"
+          : null
+      : null;
+
+  const handleCloseActiveOverlay = useCallback(() => {
+    audioRef.current?.stopBreathingCue(0.15);
+    stopPreview();
+    setActiveBreathingSheet(null);
+    setIsSoundSheetOpen(false);
+  }, [stopPreview]);
+
+  useOverlayHistory(openOverlayId, handleCloseActiveOverlay);
+
+  const handleBreathingBackRequest = useCallback((): "intercepted" | "allow" => {
+    if (isDimmed) {
+      setIsDimmed(false);
+      return "intercepted";
+    }
+    if (earlyFinishElapsedSec !== null) {
+      return "intercepted";
+    }
+    if (sessionPhase === "completed") {
+      resetToIdle();
+      return "allow";
+    }
+
+    const live = getLiveElapsedMs();
+    const elapsedSec = Math.floor(live / 1000);
+    if (elapsedSec < MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+      resetToIdle();
+      return "allow";
+    }
+
+    accumulatedElapsedMsRef.current = live;
+    segmentStartTimestampRef.current = null;
+    setElapsedMs(live);
+    setSessionPhase("paused");
+    audioRef.current?.stopBreathingCue(0.2);
+    audioRef.current?.stopAmbient(0.4);
+    setEarlyFinishElapsedSec(elapsedSec);
+    return "intercepted";
+  }, [
+    earlyFinishElapsedSec,
+    getLiveElapsedMs,
+    isDimmed,
+    resetToIdle,
+    sessionPhase,
+  ]);
+
+  useSessionBackGuard(
+    sessionPhase !== "idle",
+    true,
+    handleBreathingBackRequest
+  );
+
   // Unified Media Session API for Guided Breathing sessions
   const isBreathingSessionOpen =
     sessionPhase === "running" || sessionPhase === "paused";
@@ -1010,6 +1101,7 @@ function RhythmicBreathingPractice({
                 )}
                 noteValue={noteInput}
                 isSaving={isSavingEarlyFinish}
+                canSave={isAuthenticated}
                 onChangeNote={setNoteInput}
                 onDiscard={resetToIdle}
                 onSave={() => void handleSaveEarlyFinish()}

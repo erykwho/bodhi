@@ -503,6 +503,10 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
           },
         })
       );
+      // Wait for Service Worker precache installation before entering Airplane Mode
+      if ("serviceWorker" in navigator) {
+        await navigator.serviceWorker.ready;
+      }
     });
 
     await context.setOffline(true);
@@ -537,6 +541,310 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await expect(
       page.getByRole("heading", { name: "Dia 2 Escaneamento" })
     ).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("browser Back/Forward navigates tabs, sub-modes, reloads, and closes sheets without reopening on Forward", async ({
+    page,
+  }) => {
+    const errors = trackRuntimeErrors(page);
+
+    await page.goto("/");
+    expect(new URL(page.url()).search).toBe("");
+
+    // Navigate through Timer sub-modes and top-level tabs
+    await page.getByRole("tab", { name: "Livre", exact: true }).click();
+    await expect(page).toHaveURL(/\/\?mode=open$/);
+
+    await page.getByRole("tab", { name: "Respiração", exact: true }).click();
+    await expect(page).toHaveURL(/\/\?mode=breathe$/);
+
+    await page.getByRole("tab", { name: "Retenção", exact: true }).click();
+    await expect(page).toHaveURL(/\/\?mode=breathe&breath=retention$/);
+
+    await page.getByRole("button", { name: "Guiadas" }).click();
+    await expect(page).toHaveURL(/\/\?tab=guided$/);
+
+    await page.getByRole("button", { name: "Histórico" }).click();
+    await expect(page).toHaveURL(/\/\?tab=history$/);
+    await expect(
+      page.getByRole("heading", { name: "Histórico de Meditação" })
+    ).toBeVisible();
+
+    // Reloading preserves the active History tab
+    await page.reload();
+    await expect(page).toHaveURL(/\/\?tab=history$/);
+    await expect(
+      page.getByRole("heading", { name: "Histórico de Meditação" })
+    ).toBeVisible();
+
+    // Step Back through the full navigation stack
+    await page.goBack();
+    await expect(page).toHaveURL(/\/\?tab=guided$/);
+    await expect(
+      page.getByRole("heading", { name: "Meditações Guiadas" })
+    ).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/\?mode=breathe&breath=retention$/);
+    await expect(page.getByRole("button", { name: "Iniciar Retenção" })).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/\?mode=breathe$/);
+    await expect(
+      page.getByRole("button", { name: "Iniciar Respiração" })
+    ).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/\?mode=open$/);
+    await expect(page.getByText("Sessão livre")).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("button", { name: "5m", exact: true })).toBeVisible();
+
+    // Step Forward cleanly back to Breathing
+    await page.goForward();
+    await expect(page).toHaveURL(/\/\?mode=open$/);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/\?mode=breathe$/);
+
+    // Return to Timer and verify Bottom Sheet closes on Back and never reopens on Forward
+    await page.goBack();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.getByRole("button", { name: /Fundo/ }).click();
+    await expect(page.getByText("Som de Fundo")).toBeVisible();
+
+    await page.goBack();
+    await expect(page.getByText("Som de Fundo")).toBeHidden();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goForward();
+    await page.waitForTimeout(150);
+    await expect(page.getByText("Som de Fundo")).toBeHidden();
+    await expect(page).toHaveURL(/\/$/);
+
+    expect(errors).toEqual([]);
+  });
+
+  test("touch swipe switches tabs, respects OS edge zones, navigates Playlist Detail back, and guards active sessions", async ({
+    context,
+    page,
+  }) => {
+    const errors = trackRuntimeErrors(page);
+
+    const swipeMain = async (startX: number, endX: number, y = 320) => {
+      await page.evaluate(
+        ({ sx, ex, py }) => {
+          const target = document.querySelector("main") ?? document.body;
+          const makeTouch = (x: number) =>
+            new Touch({
+              identifier: 1,
+              target,
+              clientX: x,
+              clientY: py,
+              pageX: x,
+              pageY: py,
+              radiusX: 4,
+              radiusY: 4,
+              rotationAngle: 0,
+              force: 0.5,
+            });
+
+          const startTouch = makeTouch(sx);
+          target.dispatchEvent(
+            new TouchEvent("touchstart", {
+              bubbles: true,
+              cancelable: true,
+              touches: [startTouch],
+              targetTouches: [startTouch],
+              changedTouches: [startTouch],
+            })
+          );
+
+          const steps = 6;
+          for (let i = 1; i <= steps; i++) {
+            const cx = sx + ((ex - sx) * i) / steps;
+            const moveTouch = makeTouch(cx);
+            target.dispatchEvent(
+              new TouchEvent("touchmove", {
+                bubbles: true,
+                cancelable: true,
+                touches: [moveTouch],
+                targetTouches: [moveTouch],
+                changedTouches: [moveTouch],
+              })
+            );
+          }
+
+          const endTouch = makeTouch(ex);
+          target.dispatchEvent(
+            new TouchEvent("touchend", {
+              bubbles: true,
+              cancelable: true,
+              touches: [],
+              targetTouches: [],
+              changedTouches: [endTouch],
+            })
+          );
+        },
+        { sx: startX, ex: endX, py: y }
+      );
+    };
+
+    await page.goto("/");
+
+    // Swipe starting in the OS right edge zone must be ignored so native edge navigation stays intact
+    await swipeMain(382, 160);
+    await expect(page).toHaveURL(/\/$/);
+
+    // Swipe left across main content: Timer -> Guided -> History
+    await swipeMain(300, 110);
+    await expect(page).toHaveURL(/\/\?tab=guided$/);
+    await expect(
+      page.getByRole("heading", { name: "Meditações Guiadas" })
+    ).toBeVisible();
+
+    await swipeMain(300, 110);
+    await expect(page).toHaveURL(/\/\?tab=history$/);
+    await expect(
+      page.getByRole("heading", { name: "Histórico de Meditação" })
+    ).toBeVisible();
+
+    // Swipe right: History -> Guided -> Timer
+    await swipeMain(100, 290);
+    await expect(page).toHaveURL(/\/\?tab=guided$/);
+
+    await swipeMain(100, 290);
+    await expect(page).toHaveURL(/\/$/);
+
+    // Active session guard: disable tab swipe, Back wakes Zen Dim first, then exits cleanly if < 10s
+    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
+
+    // Horizontal swipe must be ignored while session is active
+    await swipeMain(300, 100);
+    await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
+
+    // Turn on Zen Dim and trigger Back -> wakes Zen Dim while keeping session running
+    await page.getByRole("button", { name: "Escurecer tela" }).click();
+    const wakeOverlay = page.getByRole("button", {
+      name: "Despertar tela escurecida",
+    });
+    await expect(wakeOverlay).toBeVisible();
+
+    await page.goBack();
+    await expect(wakeOverlay).toBeHidden();
+    await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
+
+    // Trigger Back again (< 10s) -> exits active timer cleanly back to idle setup
+    await page.goBack();
+    await expect(
+      page.getByRole("button", { name: "Iniciar Sessão" })
+    ).toBeVisible();
+
+    // Seed offline playlist to verify Playlist Detail swipe-right back + Player Back/Forward
+    await page.evaluate(async () => {
+      const audioResp = await fetch("/audio/bells/soft-chime.mp3");
+      const blob = await audioResp.blob();
+      const cache = await window.caches.open("bodhi-user-audio-v1");
+      await cache.put(
+        "/_bodhi_offline_audio/e2e-nav-track-1",
+        new Response(blob, {
+          status: 200,
+          headers: { "Content-Type": "audio/mpeg" },
+        })
+      );
+      window.localStorage.setItem(
+        "bodhi.offline.guided-tracks.v1",
+        JSON.stringify({
+          tracks: [
+            {
+              id: "e2e-nav-track-1",
+              provider: "DIRECT_AUDIO",
+              url: "https://cdn.example.com/nav1.mp3",
+              externalId: "cdn.example.com/nav1.mp3",
+              title: "Navegação Calma",
+              author: "Bodhi",
+              thumbnailUrl: null,
+              tags: [],
+              isFavorite: false,
+              createdAt: "2026-11-26T00:00:00.000Z",
+            },
+          ],
+          playlists: [
+            {
+              id: "e2e-nav-pl-1",
+              name: "Jornada Offline",
+              description: "Teste de navegação",
+              trackIds: ["e2e-nav-track-1"],
+              createdAt: "2026-11-26T00:00:00.000Z",
+              updatedAt: "2026-11-26T00:00:00.000Z",
+            },
+          ],
+          savedAudio: {
+            "e2e-nav-track-1": {
+              bytes: blob.size,
+              contentType: "audio/mpeg",
+              savedAt: "2026-11-26T00:00:00.000Z",
+            },
+          },
+        })
+      );
+      if ("serviceWorker" in navigator) {
+        await navigator.serviceWorker.ready;
+      }
+    });
+
+    await context.setOffline(true);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+
+    await swipeMain(300, 100);
+    await expect(page).toHaveURL(/\/\?tab=guided$/);
+    await page.getByRole("tab", { name: "Playlists", exact: true }).click();
+    await expect(page).toHaveURL(/\/\?tab=guided&view=playlists$/);
+
+    await page.getByText("Jornada Offline").click();
+    await expect(page).toHaveURL(
+      /\/\?tab=guided&view=playlists&playlist=e2e-nav-pl-1$/
+    );
+
+    // Open sequence player -> Back returns to Playlist Detail -> Forward reopens Player paused/ready
+    await page.getByRole("button", { name: "Tocar sequência" }).click();
+    await expect(page).toHaveURL(
+      /\/\?tab=guided&view=playlists&playlist=e2e-nav-pl-1&track=e2e-nav-track-1$/
+    );
+    await expect(
+      page.getByRole("heading", { name: "Navegação Calma" })
+    ).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(
+      /\/\?tab=guided&view=playlists&playlist=e2e-nav-pl-1$/
+    );
+    await expect(page.getByText("Teste de navegação")).toBeVisible();
+
+    await page.goForward();
+    await expect(page).toHaveURL(
+      /\/\?tab=guided&view=playlists&playlist=e2e-nav-pl-1&track=e2e-nav-track-1$/
+    );
+    await expect(
+      page.getByRole("heading", { name: "Navegação Calma" })
+    ).toBeVisible();
+
+    // Return to Playlist Detail and swipe right -> returns to Playlists list (not Timer tab)
+    await page.goBack();
+    await expect(page).toHaveURL(
+      /\/\?tab=guided&view=playlists&playlist=e2e-nav-pl-1$/
+    );
+    await swipeMain(100, 290);
+    await expect(page).toHaveURL(/\/\?tab=guided&view=playlists$/);
+    await expect(page.getByText("Jornada Offline")).toBeVisible();
 
     expect(errors).toEqual([]);
   });

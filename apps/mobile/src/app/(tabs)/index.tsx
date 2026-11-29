@@ -1,4 +1,5 @@
 import { useKeepAwake } from "expo-keep-awake";
+import { useFocusEffect } from "expo-router";
 import {
   BookmarkPlus,
   EyeOff,
@@ -17,6 +18,7 @@ import React, {
 } from "react";
 import {
   Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -52,6 +54,7 @@ import {
 import { BreathingView } from "../../components/breathing/BreathingView";
 import { AppHeader } from "../../components/common/AppHeader";
 import { EarlyFinishCard } from "../../components/common/EarlyFinishCard";
+import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { ZenDimOverlay } from "../../components/common/ZenDimOverlay";
 import { PracticeDial } from "../../components/timer/PracticeDial";
 import { SoundPickerModal } from "../../components/timer/SoundPickerModal";
@@ -71,7 +74,8 @@ type SubMode = "timer" | "open" | "breathe";
 export default function TimerTabScreen() {
   const { colors } = useBodhiTheme();
   const { m } = useBodhiI18n();
-  const { presets, saveSession, createPreset, deletePreset } = useBodhiData();
+  const { user, presets, saveSession, createPreset, deletePreset } =
+    useBodhiData();
 
   const prefs = useSyncExternalStore(
     timerPreferencesStore.subscribe,
@@ -82,6 +86,7 @@ export default function TimerTabScreen() {
   const [subMode, setSubMode] = useState<SubMode>(() =>
     prefs.openEnded ? "open" : "timer"
   );
+  const [isBreathingActive, setIsBreathingActive] = useState(false);
   const [phase, setPhase] = useState<TimerPhase>("idle");
   const [remainingMs, setRemainingMs] = useState(
     prefs.durationMinutes * 60 * 1000
@@ -405,66 +410,125 @@ export default function TimerTabScreen() {
         ? getAmbientSoundOption(prefs.ambientSound).name
         : getBellSoundOption(prefs.startBell).name;
 
-  return (
-    <SafeAreaView
-      style={[styles.safe, { backgroundColor: colors.background }]}
-      edges={["top"]}
-    >
-      <AppHeader />
+  // Android Back guard: wake Zen Dim -> EarlyFinishCard -> sub-mode back to timer
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (zenDim) {
+          setZenDim(false);
+          return true;
+        }
+        if (showEarlyFinish || soundSheetOpen) {
+          return false;
+        }
+        if (subMode === "breathe" && isBreathingActive) {
+          // Handled by BreathingView's active-session BackHandler
+          return false;
+        }
+        if (phase === "warmup" || phase === "running" || phase === "paused") {
+          handleFinishTap();
+          return true;
+        }
+        if (phase === "completed") {
+          stopPracticeAudio();
+          setPhase("idle");
+          setElapsedMs(0);
+          setRemainingMs(totalPlannedMs);
+          return true;
+        }
+        if (subMode !== "timer") {
+          switchSubMode("timer");
+          return true;
+        }
+        return false;
+      });
+      return () => sub.remove();
+    }, [
+      handleFinishTap,
+      isBreathingActive,
+      phase,
+      showEarlyFinish,
+      soundSheetOpen,
+      stopPracticeAudio,
+      subMode,
+      switchSubMode,
+      totalPlannedMs,
+      zenDim,
+    ])
+  );
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
+  return (
+    <SwipeableTabView
+      tab="timer"
+      disabled={
+        phase !== "idle" ||
+        isBreathingActive ||
+        soundSheetOpen ||
+        showEarlyFinish ||
+        zenDim ||
+        isEditingDuration
+      }
+    >
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.background }]}
+        edges={["top"]}
       >
-        {/* Subtle Timer · Open · Breathe selector */}
-        {phase === "idle" || phase === "completed" ? (
-          <View
-            style={[
-              styles.subModeBar,
-              { backgroundColor: colors.surfaceMuted },
-            ]}
-          >
-            {(
-              [
-                { id: "timer", label: m.timer.subModeTimer },
-                { id: "open", label: m.timer.subModeOpen },
-                { id: "breathe", label: m.timer.subModeBreathe },
-              ] as const
-            ).map((item) => {
-              const active = subMode === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => switchSubMode(item.id)}
-                  style={[
-                    styles.subModePill,
-                    active && { backgroundColor: colors.surface },
-                  ]}
-                >
-                  <Text
+        <AppHeader />
+
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Subtle Timer · Open · Breathe selector */}
+          {phase === "idle" || phase === "completed" ? (
+            <View
+              style={[
+                styles.subModeBar,
+                { backgroundColor: colors.surfaceMuted },
+              ]}
+            >
+              {(
+                [
+                  { id: "timer", label: m.timer.subModeTimer },
+                  { id: "open", label: m.timer.subModeOpen },
+                  { id: "breathe", label: m.timer.subModeBreathe },
+                ] as const
+              ).map((item) => {
+                const active = subMode === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => switchSubMode(item.id)}
                     style={[
-                      styles.subModeText,
-                      {
-                        color: active
-                          ? colors.foreground
-                          : colors.foregroundMuted,
-                      },
+                      styles.subModePill,
+                      active && { backgroundColor: colors.surface },
                     ]}
                   >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
+                    <Text
+                      style={[
+                        styles.subModeText,
+                        {
+                          color: active
+                            ? colors.foreground
+                            : colors.foregroundMuted,
+                        },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
 
-        {subMode === "breathe" ? (
-          <BreathingView
-            onContinueToMeditation={() => switchSubMode("timer")}
-          />
-        ) : (
+          {subMode === "breathe" ? (
+            <BreathingView
+              onContinueToMeditation={() => switchSubMode("timer")}
+              onActiveChange={setIsBreathingActive}
+            />
+          ) : (
           <View style={styles.timerContainer}>
             <PracticeDial
               progress={dialProgress}
@@ -802,6 +866,7 @@ export default function TimerTabScreen() {
       <EarlyFinishCard
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(elapsedMs)}
+        canSave={Boolean(user)}
         onSave={() => {
           setShowEarlyFinish(false);
           void completeSession(false, Math.floor(elapsedMs / 1000));
@@ -818,7 +883,8 @@ export default function TimerTabScreen() {
           handleResume();
         }}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </SwipeableTabView>
   );
 }
 
