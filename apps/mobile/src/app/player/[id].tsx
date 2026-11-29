@@ -1,7 +1,7 @@
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useKeepAwake } from "expo-keep-awake";
 import * as Linking from "expo-linking";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import {
   Check,
   ExternalLink,
@@ -24,7 +24,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { MIN_SAVEABLE_EARLY_STOP_SECONDS } from "@bodhi/core/history/stats";
@@ -40,6 +40,7 @@ import {
   TRACK_PROVIDER_LABELS,
 } from "@bodhi/core/tracks/providers";
 import { EarlyFinishCard } from "../../components/common/EarlyFinishCard";
+import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { ZenDimOverlay } from "../../components/common/ZenDimOverlay";
 import { bodhiApi } from "../../platform/api";
 import { nativeAudioEngine } from "../../platform/audio/native-engine";
@@ -71,7 +72,7 @@ export default function GuidedSessionPlayerScreen() {
   const router = useRouter();
   const { colors } = useBodhiTheme();
   const { m } = useBodhiI18n();
-  const { isOnline, tracks, playlists, setTracks, saveSession } =
+  const { user, isOnline, tracks, playlists, setTracks, saveSession } =
     useBodhiData();
 
   const offlineAudio = useSyncExternalStore(
@@ -371,6 +372,56 @@ export default function GuidedSessionPlayerScreen() {
     writeGuidedAutoAdvance(next);
   };
 
+  const currentSec = companionActive
+    ? Math.floor(companionElapsedMs / 1000)
+    : Math.floor(playerStatus.currentTime || 0);
+
+  const handleRequestFinish = useCallback(() => {
+    if (zenDim) {
+      setZenDim(false);
+      return;
+    }
+    if (completedState || !track) {
+      router.back();
+      return;
+    }
+    if (currentSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+      if (isNativeAudio) player.pause();
+      if (companionActive) setCompanionPaused(true);
+      setShowEarlyFinish(true);
+    } else {
+      if (isNativeAudio) player.pause();
+      router.back();
+    }
+  }, [
+    companionActive,
+    completedState,
+    currentSec,
+    isNativeAudio,
+    player,
+    router,
+    track,
+    zenDim,
+  ]);
+
+  // Android Back guard: wake Zen Dim -> EarlyFinishCard if >= 10s -> exit cleanly
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (zenDim) {
+          setZenDim(false);
+          return true;
+        }
+        if (showEarlyFinish) {
+          return true;
+        }
+        handleRequestFinish();
+        return true;
+      });
+      return () => sub.remove();
+    }, [handleRequestFinish, showEarlyFinish, zenDim])
+  );
+
   if (!track) {
     return (
       <SafeAreaView
@@ -386,25 +437,6 @@ export default function GuidedSessionPlayerScreen() {
     );
   }
 
-  const currentSec = companionActive
-    ? Math.floor(companionElapsedMs / 1000)
-    : Math.floor(playerStatus.currentTime || 0);
-
-  const handleRequestFinish = () => {
-    if (completedState) {
-      router.back();
-      return;
-    }
-    if (currentSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
-      if (isNativeAudio) player.pause();
-      if (companionActive) setCompanionPaused(true);
-      setShowEarlyFinish(true);
-    } else {
-      if (isNativeAudio) player.pause();
-      router.back();
-    }
-  };
-
   const embedUrl =
     track.provider === "YOUTUBE"
       ? `https://www.youtube.com/embed/${encodeURIComponent(track.externalId)}?playsinline=1&rel=0`
@@ -418,10 +450,15 @@ export default function GuidedSessionPlayerScreen() {
       : 0;
 
   return (
-    <SafeAreaView
-      style={[styles.safe, { backgroundColor: colors.background }]}
-      edges={["top", "bottom"]}
+    <SwipeableTabView
+      disableSwipeLeft
+      disabled={zenDim || showEarlyFinish}
+      onSwipeRightOverride={handleRequestFinish}
     >
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
       <View style={styles.header}>
         <Pressable
           onPress={handleRequestFinish}
@@ -848,6 +885,7 @@ export default function GuidedSessionPlayerScreen() {
       <EarlyFinishCard
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(currentSec * 1000)}
+        canSave={Boolean(user)}
         onSave={() => {
           setShowEarlyFinish(false);
           void finishTrackSession(false, currentSec, true);
@@ -865,7 +903,8 @@ export default function GuidedSessionPlayerScreen() {
           }
         }}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </SwipeableTabView>
   );
 }
 

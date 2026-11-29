@@ -135,6 +135,7 @@ export const enMessages = {
     wakeDimmedAria: "Wake dimmed screen",
     tapToWake: "Tap anywhere to wake",
     savePartialTitle: "Save this session?",
+    endSessionTitle: "End this session?",
     finishOpenTitle: "Session finished",
     meditatedFor: (duration: string) => `You practiced for ${duration}.`,
     optionalNotePlaceholder: "Optional reflection note...",

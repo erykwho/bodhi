@@ -13,6 +13,14 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import {
+  DEFAULT_APP_ROUTE,
+  type AppRoute,
+  type AppTab,
+  canonicalizeAppRoute,
+  getAdjacentAppTab,
+  getParentAppRoute,
+} from "@bodhi/core/navigation";
 import { signInWithGoogle, signOutUser } from "@/app/actions";
 import { BodhiLogo } from "@/components/bodhi-logo";
 import { GuidedTracks } from "@/components/guided-tracks";
@@ -20,7 +28,12 @@ import { useI18n } from "@/components/i18n-provider";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { MeditationHistory } from "@/components/meditation-history";
 import { MeditationTimer } from "@/components/meditation-timer";
+import {
+  NavigationProvider,
+  useAppNavigation,
+} from "@/components/navigation-provider";
 import { PullToRefresh } from "@/components/pull-to-refresh";
+import { SwipeNavigator } from "@/components/swipe-navigator";
 import { useTheme } from "@/components/theme-provider";
 import type { SessionUserSummary } from "@/lib/auth";
 import { saveMeditationSession } from "@/lib/history/client";
@@ -35,10 +48,9 @@ import {
   writeCachedHistory,
 } from "@/lib/offline/queue";
 import { useOnlineStatus } from "@/lib/offline/use-network-status";
+import { getTimerPreferencesSnapshot } from "@/lib/timer/preferences";
 import type { TimerPresetItem } from "@/lib/timer/presets";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
-
-type AppMode = "timer" | "guided" | "history";
 
 interface BodhiShellProps {
   user: SessionUserSummary | null;
@@ -48,9 +60,21 @@ interface BodhiShellProps {
   initialSessions: MeditationSessionItem[];
   initialPresets?: TimerPresetItem[];
   authError?: string | null;
+  initialRoute?: AppRoute;
 }
 
 export function BodhiShell({
+  initialRoute = DEFAULT_APP_ROUTE,
+  ...rest
+}: BodhiShellProps) {
+  return (
+    <NavigationProvider initialRoute={initialRoute}>
+      <BodhiShellContent {...rest} />
+    </NavigationProvider>
+  );
+}
+
+function BodhiShellContent({
   user,
   authConfigured,
   initialTracks,
@@ -58,14 +82,24 @@ export function BodhiShell({
   initialSessions,
   initialPresets = [],
   authError = null,
-}: BodhiShellProps) {
+}: Omit<BodhiShellProps, "initialRoute">) {
   const { theme, toggleTheme } = useTheme();
   const { m } = useI18n();
   const isOnline = useOnlineStatus();
+  const {
+    route,
+    hasOpenOverlay,
+    transition,
+    transitionNonce,
+    navigate,
+    goBack,
+  } = useAppNavigation();
 
-  const [mode, setMode] = useState<AppMode>("timer");
+  const mode = route.tab;
   const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   const [isReordering, setIsReordering] = useState<boolean>(false);
+  const [isHorizontalSwiping, setIsHorizontalSwiping] =
+    useState<boolean>(false);
   const [dismissedError, setDismissedError] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [sessions, setSessions] =
@@ -73,13 +107,37 @@ export function BodhiShell({
 
   const syncingRef = useRef<boolean>(false);
 
-  // Clean ?error= query parameter after rendering any auth notice
+  const selectTab = useCallback(
+    (nextTab: AppTab, swipeTransition?: "slide-from-left" | "slide-from-right") => {
+      if (nextTab === "timer") {
+        const openEnded = getTimerPreferencesSnapshot().openEnded;
+        navigate(
+          canonicalizeAppRoute({
+            tab: "timer",
+            timerMode: openEnded ? "open" : "timed",
+          }),
+          { transition: swipeTransition ?? "none" }
+        );
+        return;
+      }
+      navigate(canonicalizeAppRoute({ tab: nextTab }), {
+        transition: swipeTransition ?? "none",
+      });
+    },
+    [navigate]
+  );
+
+  // Clean ?error= query parameter after rendering any auth notice while preserving history state
   useEffect(() => {
     if (!authError) return;
     const url = new URL(window.location.href);
     if (url.searchParams.has("error")) {
       url.searchParams.delete("error");
-      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}`
+      );
     }
   }, [authError]);
 
@@ -211,6 +269,40 @@ export function BodhiShell({
     setSessions((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const isInPlaylistDetail =
+    route.tab === "guided" &&
+    route.playlistId !== null &&
+    route.trackId === null;
+  const isInGuidedPlayer = route.tab === "guided" && route.trackId !== null;
+
+  const prevTab = isInPlaylistDetail
+    ? null
+    : getAdjacentAppTab(route.tab, "prev");
+  const nextTab = isInPlaylistDetail
+    ? null
+    : getAdjacentAppTab(route.tab, "next");
+
+  const canSwipeRight = isInPlaylistDetail || prevTab !== null;
+  const canSwipeLeft = !isInPlaylistDetail && nextTab !== null;
+  const swipeDisabled =
+    isSessionActive || isReordering || hasOpenOverlay || isInGuidedPlayer;
+
+  const handleSwipeRight = useCallback(() => {
+    if (isInPlaylistDetail) {
+      goBack(getParentAppRoute(route), { transition: "slide-from-left" });
+      return;
+    }
+    if (prevTab) {
+      selectTab(prevTab, "slide-from-left");
+    }
+  }, [goBack, isInPlaylistDetail, prevTab, route, selectTab]);
+
+  const handleSwipeLeft = useCallback(() => {
+    if (nextTab) {
+      selectTab(nextTab, "slide-from-right");
+    }
+  }, [nextTab, selectTab]);
+
   const showAuthError = Boolean(authError && !user && !dismissedError);
   const authErrorMessage =
     authError === "AccessDenied" ? m.auth.accessDenied : m.auth.interrupted;
@@ -224,8 +316,12 @@ export function BodhiShell({
     .toUpperCase();
 
   return (
-    <PullToRefresh disabled={isSessionActive || !isOnline || isReordering}>
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pt-4 pb-safe">
+    <PullToRefresh
+      disabled={
+        isSessionActive || !isOnline || isReordering || isHorizontalSwiping
+      }
+    >
+      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col overflow-x-clip px-5 pt-4 pb-safe">
         {/* Top Bar */}
         <header className="flex items-center justify-between gap-2 py-1">
           <div className="flex items-center gap-2.5">
@@ -351,7 +447,7 @@ export function BodhiShell({
           >
             <button
               type="button"
-              onClick={() => setMode("timer")}
+              onClick={() => selectTab("timer")}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "timer"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -363,7 +459,7 @@ export function BodhiShell({
             </button>
             <button
               type="button"
-              onClick={() => setMode("guided")}
+              onClick={() => selectTab("guided")}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "guided"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -375,7 +471,7 @@ export function BodhiShell({
             </button>
             <button
               type="button"
-              onClick={() => setMode("history")}
+              onClick={() => selectTab("history")}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "history"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -389,44 +485,55 @@ export function BodhiShell({
         )}
 
         {/* Active View */}
-        <main className="flex flex-1 flex-col justify-between gap-4 py-4">
-          {mode === "timer" && (
-            <MeditationTimer
-              isAuthenticated={Boolean(user)}
-              userId={user?.id ?? null}
-              isOnline={isOnline}
-              initialPresets={initialPresets}
-              onSessionActiveChange={setIsSessionActive}
-              onSessionSaved={handleSessionSaved}
-              onSessionUpdated={handleSessionUpdated}
-            />
-          )}
-          {mode === "guided" && (
-            <GuidedTracks
-              user={user}
-              authConfigured={authConfigured}
-              initialTracks={initialTracks}
-              initialPlaylists={initialPlaylists}
-              isOnline={isOnline}
-              onSwitchToTimer={() => setMode("timer")}
-              onSessionActiveChange={setIsSessionActive}
-              onSessionSaved={handleSessionSaved}
-              onSessionUpdated={handleSessionUpdated}
-              onReorderingChange={setIsReordering}
-            />
-          )}
-          {mode === "history" && (
-            <MeditationHistory
-              user={user}
-              authConfigured={authConfigured}
-              isOnline={isOnline}
-              sessions={sessions}
-              onSessionSaved={handleSessionSaved}
-              onSessionUpdated={handleSessionUpdated}
-              onSessionDeleted={handleSessionDeleted}
-            />
-          )}
-        </main>
+        <SwipeNavigator
+          disabled={swipeDisabled}
+          canSwipeRight={canSwipeRight}
+          canSwipeLeft={canSwipeLeft}
+          transition={transition}
+          transitionNonce={transitionNonce}
+          onSwipeRight={handleSwipeRight}
+          onSwipeLeft={handleSwipeLeft}
+          onSwipingChange={setIsHorizontalSwiping}
+        >
+          <main className="flex flex-1 flex-col justify-between gap-4 py-4">
+            {mode === "timer" && (
+              <MeditationTimer
+                isAuthenticated={Boolean(user)}
+                userId={user?.id ?? null}
+                isOnline={isOnline}
+                initialPresets={initialPresets}
+                onSessionActiveChange={setIsSessionActive}
+                onSessionSaved={handleSessionSaved}
+                onSessionUpdated={handleSessionUpdated}
+              />
+            )}
+            {mode === "guided" && (
+              <GuidedTracks
+                user={user}
+                authConfigured={authConfigured}
+                initialTracks={initialTracks}
+                initialPlaylists={initialPlaylists}
+                isOnline={isOnline}
+                onSwitchToTimer={() => selectTab("timer")}
+                onSessionActiveChange={setIsSessionActive}
+                onSessionSaved={handleSessionSaved}
+                onSessionUpdated={handleSessionUpdated}
+                onReorderingChange={setIsReordering}
+              />
+            )}
+            {mode === "history" && (
+              <MeditationHistory
+                user={user}
+                authConfigured={authConfigured}
+                isOnline={isOnline}
+                sessions={sessions}
+                onSessionSaved={handleSessionSaved}
+                onSessionUpdated={handleSessionUpdated}
+                onSessionDeleted={handleSessionDeleted}
+              />
+            )}
+          </main>
+        </SwipeNavigator>
       </div>
     </PullToRefresh>
   );

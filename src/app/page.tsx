@@ -1,3 +1,4 @@
+import { parseAppRouteFromSearch } from "@bodhi/core/navigation";
 import { isAuthConfigured } from "@/auth.config";
 import { BodhiShell } from "@/components/bodhi-shell";
 import { getOptionalSessionUser } from "@/lib/auth";
@@ -14,11 +15,21 @@ import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage(props: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const searchParams = await props.searchParams;
   const authError =
     typeof searchParams.error === "string" ? searchParams.error : null;
+
+  const urlParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (typeof value === "string") {
+      urlParams.set(key, value);
+    } else if (Array.isArray(value) && typeof value[0] === "string") {
+      urlParams.set(key, value[0]);
+    }
+  }
+  const initialRoute = parseAppRouteFromSearch(urlParams.toString());
 
   const authConfigured = isAuthConfigured();
   const user = await getOptionalSessionUser();
@@ -107,6 +118,7 @@ export default async function HomePage(props: {
       initialSessions={initialSessions}
       initialPresets={initialPresets}
       authError={authError}
+      initialRoute={initialRoute}
     />
   );
 }

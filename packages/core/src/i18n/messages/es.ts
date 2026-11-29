@@ -134,6 +134,7 @@ export const esMessages: Messages = {
     wakeDimmedAria: "Despertar pantalla atenuada",
     tapToWake: "Toca en cualquier lugar para despertar",
     savePartialTitle: "¿Guardar esta sesión?",
+    endSessionTitle: "¿Finalizar esta sesión?",
     finishOpenTitle: "Sesión finalizada",
     meditatedFor: (duration: string) => `Practicaste durante ${duration}.`,
     optionalNotePlaceholder: "Nota de reflexión opcional...",

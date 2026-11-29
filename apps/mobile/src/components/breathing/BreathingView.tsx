@@ -7,7 +7,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   computeBreathingSnapshot,
   formatBreathingHistoryLabel,
@@ -54,14 +54,18 @@ import { PracticeDial } from "../timer/PracticeDial";
 
 interface BreathingViewProps {
   onContinueToMeditation: () => void;
+  onActiveChange?: (active: boolean) => void;
 }
 
 const BREATHING_DURATIONS = [1, 3, 5, 10] as const;
 
-export function BreathingView({ onContinueToMeditation }: BreathingViewProps) {
+export function BreathingView({
+  onContinueToMeditation,
+  onActiveChange,
+}: BreathingViewProps) {
   const { colors } = useBodhiTheme();
   const { m } = useBodhiI18n();
-  const { saveSession } = useBodhiData();
+  const { user, saveSession } = useBodhiData();
 
   const prefs = useSyncExternalStore(
     breathingPreferencesStore.subscribe,
@@ -86,6 +90,13 @@ export function BreathingView({ onContinueToMeditation }: BreathingViewProps) {
   const sessionStartedIsoRef = useRef<string>("");
 
   useKeepAwake(status === "running" ? "bodhi-breathing" : undefined);
+
+  useEffect(() => {
+    onActiveChange?.(status !== "idle");
+    return () => {
+      onActiveChange?.(false);
+    };
+  }, [onActiveChange, status]);
 
   const isRetention = prefs.mode === "retention";
   const totalRhythmicMs = prefs.durationMinutes * 60 * 1000;
@@ -346,6 +357,29 @@ export function BreathingView({ onContinueToMeditation }: BreathingViewProps) {
   useEffect(() => {
     return () => stopAllAudio();
   }, [stopAllAudio]);
+
+  // Android Back guard during active breathing sessions (Zen Dim wake -> EarlyFinishCard -> reset)
+  useEffect(() => {
+    if (status === "idle") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (zenDim) {
+        setZenDim(false);
+        return true;
+      }
+      if (showEarlyFinish) {
+        return true;
+      }
+      if (status === "completed") {
+        stopAllAudio();
+        setStatus("idle");
+        setElapsedMs(0);
+        return true;
+      }
+      handleRequestFinish();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleRequestFinish, showEarlyFinish, status, stopAllAudio, zenDim]);
 
   // Compute dial visuals
   let dialProgress = 0;
@@ -793,6 +827,7 @@ export function BreathingView({ onContinueToMeditation }: BreathingViewProps) {
       <EarlyFinishCard
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(elapsedMs)}
+        canSave={Boolean(user)}
         onSave={() => {
           setShowEarlyFinish(false);
           void finishAndSave(false, Math.floor(elapsedMs / 1000));

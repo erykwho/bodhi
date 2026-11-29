@@ -32,6 +32,10 @@ import {
 } from "@/components/breathing-sheet";
 import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
+import {
+  useOverlayHistory,
+  useSessionBackGuard,
+} from "@/components/navigation-provider";
 import { SoundPickerSheet } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
 import { MeditationAudioEngine } from "@/lib/audio/engine";
@@ -801,6 +805,71 @@ export function RetentionBreathing({
     resetToIdle,
   ]);
 
+  const openOverlayId =
+    sessionPhase === "idle"
+      ? activeBreathingSheet
+        ? `retention-sheet:${activeBreathingSheet}`
+        : isSoundSheetOpen
+          ? "retention-sound"
+          : null
+      : null;
+
+  const handleCloseActiveOverlay = useCallback(() => {
+    audioRef.current?.stopBreathingCue(0.15);
+    stopPreview();
+    setActiveBreathingSheet(null);
+    setIsSoundSheetOpen(false);
+  }, [stopPreview]);
+
+  useOverlayHistory(openOverlayId, handleCloseActiveOverlay);
+
+  const handleRetentionBackRequest = useCallback((): "intercepted" | "allow" => {
+    if (isDimmed) {
+      setIsDimmed(false);
+      return "intercepted";
+    }
+    if (earlyFinishElapsedSec !== null) {
+      return "intercepted";
+    }
+    if (sessionPhase === "completed") {
+      resetToIdle();
+      return "allow";
+    }
+
+    const now = Date.now();
+    const liveSession = getLiveSessionElapsedMs(now);
+    const liveStage = getLiveStageElapsedMs(now);
+    const elapsedSec = Math.floor(liveSession / 1000);
+    if (elapsedSec < MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+      resetToIdle();
+      return "allow";
+    }
+
+    accumulatedSessionMsRef.current = liveSession;
+    accumulatedStageMsRef.current = liveStage;
+    segmentStartTimestampRef.current = null;
+    setSessionElapsedMs(liveSession);
+    setStageElapsedMs(liveStage);
+    setSessionPhase("paused");
+    audioRef.current?.stopBreathingCue(0.2);
+    audioRef.current?.stopAmbient(0.4);
+    setEarlyFinishElapsedSec(elapsedSec);
+    return "intercepted";
+  }, [
+    earlyFinishElapsedSec,
+    getLiveSessionElapsedMs,
+    getLiveStageElapsedMs,
+    isDimmed,
+    resetToIdle,
+    sessionPhase,
+  ]);
+
+  useSessionBackGuard(
+    sessionPhase !== "idle",
+    true,
+    handleRetentionBackRequest
+  );
+
   // Unified Media Session API for Retention Breathing
   const isSessionOpen =
     sessionPhase === "running" || sessionPhase === "paused";
@@ -1365,6 +1434,7 @@ export function RetentionBreathing({
                 )}
                 noteValue={noteInput}
                 isSaving={isSavingEarlyFinish}
+                canSave={isAuthenticated}
                 onChangeNote={setNoteInput}
                 onDiscard={resetToIdle}
                 onSave={() => void handleSaveEarlyFinish()}

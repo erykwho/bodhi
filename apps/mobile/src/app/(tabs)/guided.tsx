@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
   ArrowDown,
   ArrowLeft,
@@ -17,10 +17,16 @@ import {
   WifiOff,
   X,
 } from "lucide-react-native";
-import React, { useMemo, useState, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -57,6 +63,7 @@ import type {
   TrackPlaylistItem,
 } from "@bodhi/core/tracks/types";
 import { AppHeader } from "../../components/common/AppHeader";
+import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { AddToPlaylistModal } from "../../components/guided/AddToPlaylistModal";
 import { PlaylistImportModal } from "../../components/guided/PlaylistImportModal";
 import { bodhiApi } from "../../platform/api";
@@ -1069,12 +1076,67 @@ export default function GuidedTracksScreen() {
     );
   };
 
+  const isViewingPlaylistDetail = Boolean(
+    user && subMode === "playlists" && openPlaylist
+  );
+
+  const handleClosePlaylistDetail = useCallback(() => {
+    setOpenPlaylistId(null);
+    setEditingPlaylistMeta(false);
+    setShowAddLibraryPicker(false);
+  }, []);
+
+  // Android Back navigation inside Guided: Playlist Detail -> Playlists -> Tracks
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (playlistSheetTrack || importModalVisible) {
+          return false;
+        }
+        if (showAddLibraryPicker) {
+          setShowAddLibraryPicker(false);
+          return true;
+        }
+        if (editingPlaylistMeta) {
+          setEditingPlaylistMeta(false);
+          return true;
+        }
+        if (isViewingPlaylistDetail) {
+          handleClosePlaylistDetail();
+          return true;
+        }
+        if (subMode === "playlists") {
+          setSubMode("tracks");
+          return true;
+        }
+        return false;
+      });
+      return () => sub.remove();
+    }, [
+      editingPlaylistMeta,
+      handleClosePlaylistDetail,
+      importModalVisible,
+      isViewingPlaylistDetail,
+      playlistSheetTrack,
+      showAddLibraryPicker,
+      subMode,
+    ])
+  );
+
   return (
-    <SafeAreaView
-      style={[styles.safe, { backgroundColor: colors.background }]}
-      edges={["top"]}
+    <SwipeableTabView
+      tab="guided"
+      disabled={Boolean(playlistSheetTrack) || importModalVisible}
+      disableSwipeLeft={isViewingPlaylistDetail}
+      onSwipeRightOverride={
+        isViewingPlaylistDetail ? handleClosePlaylistDetail : undefined
+      }
     >
-      <AppHeader />
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.background }]}
+        edges={["top"]}
+      >
+        <AppHeader />
 
       {!user ? (
         <View style={styles.emptyState}>
@@ -1718,7 +1780,8 @@ export default function GuidedTracksScreen() {
         }}
         onImported={handleImportedPlaylist}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </SwipeableTabView>
   );
 }
 

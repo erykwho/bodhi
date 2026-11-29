@@ -7,6 +7,7 @@ import { useBodhiTheme } from "../../state/ThemeContext";
 interface EarlyFinishCardProps {
   visible: boolean;
   elapsedLabel: string;
+  canSave?: boolean;
   onSave: () => void;
   onDiscard: () => void;
   onResume: () => void;
@@ -15,6 +16,7 @@ interface EarlyFinishCardProps {
 export function EarlyFinishCard({
   visible,
   elapsedLabel,
+  canSave = true,
   onSave,
   onDiscard,
   onResume,
@@ -37,21 +39,23 @@ export function EarlyFinishCard({
           ]}
         >
           <Text style={[styles.title, { color: colors.foreground }]}>
-            {m.timer.savePartialTitle}
+            {canSave ? m.timer.savePartialTitle : m.timer.endSessionTitle}
           </Text>
           <Text style={[styles.body, { color: colors.foregroundMuted }]}>
             {m.timer.meditatedFor(elapsedLabel)}
           </Text>
 
           <View style={styles.actions}>
-            <Pressable
-              onPress={onSave}
-              style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-            >
-              <Text style={styles.primaryBtnText}>
-                {m.timer.saveSession}
-              </Text>
-            </Pressable>
+            {canSave ? (
+              <Pressable
+                onPress={onSave}
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {m.timer.saveSession}
+                </Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={onDiscard}
@@ -67,9 +71,20 @@ export function EarlyFinishCard({
               </Text>
             </Pressable>
 
-            <Pressable onPress={onResume} style={styles.ghostBtn}>
+            <Pressable
+              onPress={onResume}
+              style={
+                canSave
+                  ? styles.ghostBtn
+                  : [styles.primaryBtn, { backgroundColor: colors.accent }]
+              }
+            >
               <Text
-                style={[styles.ghostBtnText, { color: colors.foregroundMuted }]}
+                style={
+                  canSave
+                    ? [styles.ghostBtnText, { color: colors.foregroundMuted }]
+                    : styles.primaryBtnText
+                }
               >
                 {m.timer.keepPracticing}
               </Text>

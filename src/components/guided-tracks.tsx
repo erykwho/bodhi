@@ -32,6 +32,10 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import {
+  canonicalizeAppRoute,
+  getParentAppRoute,
+} from "@bodhi/core/navigation";
 import { signInWithGoogle } from "@/app/actions";
 import { AddToPlaylistSheet } from "@/components/add-to-playlist-sheet";
 import {
@@ -39,6 +43,10 @@ import {
   type GuidedPlaylistPlaybackContext,
 } from "@/components/guided-session-player";
 import { useI18n } from "@/components/i18n-provider";
+import {
+  useAppNavigation,
+  useOverlayHistory,
+} from "@/components/navigation-provider";
 import { PlaylistDetailView } from "@/components/playlist-detail-view";
 import {
   PlaylistImportPanel,
@@ -148,6 +156,7 @@ export function GuidedTracks({
   onReorderingChange,
 }: GuidedTracksProps) {
   const { m } = useI18n();
+  const { route, navigate, goBack } = useAppNavigation();
   const userId = user?.id ?? null;
   const isAuthenticated = Boolean(user);
   const offlineGuided = useSyncExternalStore(
@@ -161,16 +170,23 @@ export function GuidedTracks({
     getGuidedAutoAdvanceServerSnapshot
   );
 
-  const [subMode, setSubMode] = useState<GuidedSubMode>("tracks");
+  const subMode: GuidedSubMode =
+    route.tab === "guided" ? route.guidedView : "tracks";
+  const openPlaylistId: string | null =
+    route.tab === "guided" ? route.playlistId : null;
+  const activeTrackId: string | null =
+    route.tab === "guided" ? route.trackId : null;
+
   const [tracks, setTracks] = useState<FavoriteTrackItem[]>(() =>
     sortTracksWithFavoritesFirst(initialTracks)
   );
   const [playlists, setPlaylists] =
     useState<TrackPlaylistItem[]>(initialPlaylists);
-  const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
-  const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(
-    null
-  );
+  // Track explicit queue autoStart only for Next/Prev clicks; Forward & reload always open ready/paused
+  const [playbackAutoStart, setPlaybackAutoStart] = useState<{
+    trackId: string;
+    autoStart: boolean;
+  } | null>(null);
   const [closingBellEnabled, setClosingBellEnabled] = useState<boolean>(true);
   const [selectedFilter, setSelectedFilter] = useState<TrackFilter>(null);
   const [playlistSheetTrack, setPlaylistSheetTrack] =
@@ -222,6 +238,19 @@ export function GuidedTracks({
   const dragOffsetYRef = useRef<number>(0);
   const suppressClickRef = useRef<boolean>(false);
 
+  const openGuidedOverlayId = playlistSheetTrack
+    ? `add-to-playlist:${playlistSheetTrack.id}`
+    : isImportingPlaylist
+      ? "import-playlist"
+      : null;
+
+  const handleCloseGuidedOverlay = useCallback(() => {
+    setPlaylistSheetTrack(null);
+    setIsImportingPlaylist(false);
+  }, []);
+
+  useOverlayHistory(openGuidedOverlayId, handleCloseGuidedOverlay);
+
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
@@ -236,10 +265,6 @@ export function GuidedTracks({
     if (!isOnline || !isAuthenticated) return;
     cacheGuidedPlaylists(playlists);
   }, [isAuthenticated, isOnline, playlists]);
-
-  useEffect(() => {
-    onSessionActiveChange(activePlayback !== null);
-  }, [activePlayback, onSessionActiveChange]);
 
   useEffect(() => {
     onReorderingChange?.(draggingId !== null);
@@ -279,6 +304,178 @@ export function GuidedTracks({
     effectiveSourceTracks,
     offlineGuided.savedAudio,
   ]);
+
+  const activePlayback = useMemo<ActivePlayback | null>(() => {
+    if (!activeTrackId) return null;
+
+    const autoStart =
+      playbackAutoStart?.trackId === activeTrackId
+        ? playbackAutoStart.autoStart
+        : false;
+
+    if (openPlaylistId) {
+      const playlistPool = isOnline ? playlists : offlinePlayablePlaylists;
+      const targetPlaylist = playlistPool.find(
+        (item) => item.id === openPlaylistId
+      );
+      if (targetPlaylist) {
+        const queue = isOnline
+          ? resolvePlaylistTracks(targetPlaylist, tracks)
+          : filterOfflinePlayablePlaylistTracks(
+              targetPlaylist,
+              effectiveSourceTracks,
+              offlineGuided.savedAudio
+            );
+        const idx = queue.findIndex((item) => item.id === activeTrackId);
+        if (idx >= 0) {
+          return {
+            track: queue[idx],
+            playlistName: targetPlaylist.name,
+            queue,
+            index: idx,
+            autoStart,
+          };
+        }
+      }
+    }
+
+    const trackPool = isOnline ? tracks : offlinePlayableTracks;
+    const matchedTrack = trackPool.find((item) => item.id === activeTrackId);
+    if (!matchedTrack) return null;
+
+    return {
+      track: matchedTrack,
+      autoStart,
+    };
+  }, [
+    activeTrackId,
+    effectiveSourceTracks,
+    isOnline,
+    offlineGuided.savedAudio,
+    offlinePlayablePlaylists,
+    offlinePlayableTracks,
+    openPlaylistId,
+    playbackAutoStart,
+    playlists,
+    tracks,
+  ]);
+
+  useEffect(() => {
+    onSessionActiveChange(activePlayback !== null);
+  }, [activePlayback, onSessionActiveChange]);
+
+  // Gracefully fall back if a Forward/reloaded track or playlist was deleted or is unavailable offline
+  const hasBrowsableLibrary = isOnline
+    ? isAuthenticated
+    : offlinePlayableTracks.length > 0;
+
+  useEffect(() => {
+    if (route.tab !== "guided" || !hasBrowsableLibrary) return;
+
+    let cancelled = false;
+    if (activeTrackId && !activePlayback) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        navigate(
+          canonicalizeAppRoute({
+            tab: "guided",
+            guidedView: subMode,
+            playlistId: openPlaylistId,
+            trackId: null,
+          }),
+          { replace: true }
+        );
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (openPlaylistId && !activeTrackId) {
+      const playlistPool = isOnline ? playlists : offlinePlayablePlaylists;
+      const exists = playlistPool.some((item) => item.id === openPlaylistId);
+      if (!exists) {
+        queueMicrotask(() => {
+          if (cancelled) return;
+          navigate(
+            canonicalizeAppRoute({
+              tab: "guided",
+              guidedView: "playlists",
+              playlistId: null,
+              trackId: null,
+            }),
+            { replace: true }
+          );
+        });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activePlayback,
+    activeTrackId,
+    hasBrowsableLibrary,
+    isOnline,
+    navigate,
+    offlinePlayablePlaylists,
+    openPlaylistId,
+    playlists,
+    route.tab,
+    subMode,
+  ]);
+
+  const openTrackPlayer = useCallback(
+    (
+      trackId: string,
+      options?: { playlistId?: string | null; autoStart?: boolean; replace?: boolean }
+    ) => {
+      setPlaybackAutoStart(
+        options?.autoStart ? { trackId, autoStart: true } : null
+      );
+      const targetPlaylistId =
+        options?.playlistId !== undefined ? options.playlistId : null;
+      navigate(
+        canonicalizeAppRoute({
+          tab: "guided",
+          guidedView: targetPlaylistId ? "playlists" : subMode,
+          playlistId: targetPlaylistId,
+          trackId,
+        }),
+        { replace: options?.replace }
+      );
+    },
+    [navigate, subMode]
+  );
+
+  const openPlaylistDetail = useCallback(
+    (playlistId: string) => {
+      navigate(
+        canonicalizeAppRoute({
+          tab: "guided",
+          guidedView: "playlists",
+          playlistId,
+          trackId: null,
+        })
+      );
+    },
+    [navigate]
+  );
+
+  const selectGuidedSubMode = useCallback(
+    (nextSubMode: GuidedSubMode) => {
+      navigate(
+        canonicalizeAppRoute({
+          tab: "guided",
+          guidedView: nextSubMode,
+          playlistId: null,
+          trackId: null,
+        })
+      );
+    },
+    [navigate]
+  );
 
   const detectedProvider = parseTrackUrl(urlInput)?.provider ?? null;
   const detectedPlaylistUrl = parsePlaylistUrl(urlInput);
@@ -564,11 +761,6 @@ export function GuidedTracks({
       setErrorMessage(null);
       tracksRef.current = optimisticTracks;
       setTracks(optimisticTracks);
-      setActivePlayback((prev) =>
-        prev && prev.track.id === track.id
-          ? { ...prev, track: { ...prev.track, isFavorite: nextIsFavorite } }
-          : prev
-      );
 
       try {
         const response = await fetch(`/api/tracks/${track.id}`, {
@@ -585,9 +777,6 @@ export function GuidedTracks({
         if (!response.ok || !data.track) {
           tracksRef.current = previousTracks;
           setTracks(previousTracks);
-          setActivePlayback((prev) =>
-            prev && prev.track.id === track.id ? { ...prev, track } : prev
-          );
           setErrorMessage(data.error ?? m.guided.errFavoriteTrack);
           return;
         }
@@ -596,17 +785,9 @@ export function GuidedTracks({
         setTracks((prev) =>
           prev.map((item) => (item.id === updatedTrack.id ? updatedTrack : item))
         );
-        setActivePlayback((prev) =>
-          prev && prev.track.id === updatedTrack.id
-            ? { ...prev, track: updatedTrack }
-            : prev
-        );
       } catch {
         tracksRef.current = previousTracks;
         setTracks(previousTracks);
-        setActivePlayback((prev) =>
-          prev && prev.track.id === track.id ? { ...prev, track } : prev
-        );
         setErrorMessage(m.guided.errFavoriteTrack);
       } finally {
         togglingFavoriteRef.current.delete(track.id);
@@ -679,7 +860,7 @@ export function GuidedTracks({
         setNewPlaylistName("");
         setNewPlaylistDescription("");
         setIsCreatingPlaylist(false);
-        setOpenPlaylistId(created.id);
+        openPlaylistDetail(created.id);
       } catch {
         setErrorMessage(m.guided.playlists.errCreatePlaylist);
       } finally {
@@ -691,6 +872,7 @@ export function GuidedTracks({
       m.guided.playlists.errEmptyName,
       newPlaylistDescription,
       newPlaylistName,
+      openPlaylistDetail,
     ]
   );
 
@@ -706,10 +888,23 @@ export function GuidedTracks({
     );
   }, []);
 
-  const handlePlaylistDeleted = useCallback((playlistId: string) => {
-    setPlaylists((prev) => prev.filter((item) => item.id !== playlistId));
-    setOpenPlaylistId((prev) => (prev === playlistId ? null : prev));
-  }, []);
+  const handlePlaylistDeleted = useCallback(
+    (playlistId: string) => {
+      setPlaylists((prev) => prev.filter((item) => item.id !== playlistId));
+      if (openPlaylistId === playlistId) {
+        navigate(
+          canonicalizeAppRoute({
+            tab: "guided",
+            guidedView: "playlists",
+            playlistId: null,
+            trackId: null,
+          }),
+          { replace: true }
+        );
+      }
+    },
+    [navigate, openPlaylistId]
+  );
 
   const handleImportResult = useCallback(
     (result: ImportedPlaylistPayloadResult) => {
@@ -735,8 +930,7 @@ export function GuidedTracks({
 
       setIsImportingPlaylist(false);
       setImportInitialUrl("");
-      setSubMode("playlists");
-      setOpenPlaylistId(result.playlist.id);
+      openPlaylistDetail(result.playlist.id);
       setImportBanner(
         m.guided.playlists.importSuccess(
           result.addedCount,
@@ -745,20 +939,19 @@ export function GuidedTracks({
         )
       );
     },
-    [m.guided.playlists]
+    [m.guided.playlists, openPlaylistDetail]
   );
 
   const handleOpenImportWithUrl = useCallback(
     (rawUrl: string) => {
       resetForm();
-      setSubMode("playlists");
-      setOpenPlaylistId(null);
+      selectGuidedSubMode("playlists");
       setIsCreatingPlaylist(false);
       setImportInitialUrl(rawUrl);
       setIsImportingPlaylist(true);
       setImportBanner(null);
     },
-    [resetForm]
+    [resetForm, selectGuidedSubMode]
   );
 
   const handleToggleOfflineTrack = useCallback(
@@ -1087,22 +1280,20 @@ export function GuidedTracks({
               setGuidedAutoAdvancePreference(!guidedAutoAdvance),
             onPreviousTrack: () => {
               if (queueIndex <= 0) return;
-              const prevIdx = queueIndex - 1;
-              setActivePlayback({
-                ...activePlayback,
-                track: queue[prevIdx],
-                index: prevIdx,
+              const prevTrack = queue[queueIndex - 1];
+              openTrackPlayer(prevTrack.id, {
+                playlistId: openPlaylistId,
                 autoStart: true,
+                replace: true,
               });
             },
             onNextTrack: (autoStart) => {
               if (queueIndex + 1 >= queue.length) return;
-              const nextIdx = queueIndex + 1;
-              setActivePlayback({
-                ...activePlayback,
-                track: queue[nextIdx],
-                index: nextIdx,
+              const nextTrack = queue[queueIndex + 1];
+              openTrackPlayer(nextTrack.id, {
+                playlistId: openPlaylistId,
                 autoStart,
+                replace: true,
               });
             },
           }
@@ -1123,7 +1314,10 @@ export function GuidedTracks({
         playlistContext={playlistContext}
         onToggleFavorite={(track) => void handleToggleFavorite(track)}
         onToggleClosingBell={() => setClosingBellEnabled((prev) => !prev)}
-        onExit={() => setActivePlayback(null)}
+        onExit={() => {
+          setPlaybackAutoStart(null);
+          goBack(getParentAppRoute(route));
+        }}
         onSessionSaved={onSessionSaved}
         onSessionUpdated={onSessionUpdated}
       />
@@ -1151,8 +1345,7 @@ export function GuidedTracks({
               role="tab"
               aria-selected={isSelected}
               onClick={() => {
-                setSubMode(option.id);
-                setOpenPlaylistId(null);
+                selectGuidedSubMode(option.id);
                 setErrorMessage(null);
               }}
               className={`rounded-full px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
@@ -1183,14 +1376,19 @@ export function GuidedTracks({
             savedAudio={offlineGuided.savedAudio}
             isOnline={false}
             isAuthenticated={isAuthenticated}
-            onBack={() => setOpenPlaylistId(null)}
+            onBack={() =>
+              goBack(
+                canonicalizeAppRoute({
+                  tab: "guided",
+                  guidedView: "playlists",
+                })
+              )
+            }
             onPlayQueue={(queue, startIndex) => {
               if (queue.length === 0) return;
-              setActivePlayback({
-                track: queue[startIndex] ?? queue[0],
-                playlistName: offlineTarget.name,
-                queue,
-                index: startIndex,
+              const target = queue[startIndex] ?? queue[0];
+              openTrackPlayer(target.id, {
+                playlistId: offlineTarget.id,
                 autoStart: false,
               });
             }}
@@ -1244,7 +1442,7 @@ export function GuidedTracks({
                   >
                     <button
                       type="button"
-                      onClick={() => setOpenPlaylistId(playlist.id)}
+                      onClick={() => openPlaylistDetail(playlist.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -1275,11 +1473,8 @@ export function GuidedTracks({
                     <button
                       type="button"
                       onClick={() =>
-                        setActivePlayback({
-                          track: offlineTracks[0],
-                          playlistName: playlist.name,
-                          queue: offlineTracks,
-                          index: 0,
+                        openTrackPlayer(offlineTracks[0].id, {
+                          playlistId: playlist.id,
                           autoStart: false,
                         })
                       }
@@ -1308,7 +1503,7 @@ export function GuidedTracks({
                   >
                     <button
                       type="button"
-                      onClick={() => setActivePlayback({ track })}
+                      onClick={() => openTrackPlayer(track.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -1456,16 +1651,19 @@ export function GuidedTracks({
             isOnline={isOnline}
             isAuthenticated={isAuthenticated}
             onBack={() => {
-              setOpenPlaylistId(null);
               setImportBanner(null);
+              goBack(
+                canonicalizeAppRoute({
+                  tab: "guided",
+                  guidedView: "playlists",
+                })
+              );
             }}
             onPlayQueue={(queue, startIndex) => {
               if (queue.length === 0) return;
-              setActivePlayback({
-                track: queue[startIndex] ?? queue[0],
-                playlistName: activePlaylist.name,
-                queue,
-                index: startIndex,
+              const target = queue[startIndex] ?? queue[0];
+              openTrackPlayer(target.id, {
+                playlistId: activePlaylist.id,
                 autoStart: false,
               });
             }}
@@ -1651,7 +1849,7 @@ export function GuidedTracks({
                     type="button"
                     onClick={() => {
                       setImportBanner(null);
-                      setOpenPlaylistId(playlist.id);
+                      openPlaylistDetail(playlist.id);
                     }}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
@@ -1699,11 +1897,8 @@ export function GuidedTracks({
                     <button
                       type="button"
                       onClick={() =>
-                        setActivePlayback({
-                          track: resolvedTracks[0],
-                          playlistName: playlist.name,
-                          queue: resolvedTracks,
-                          index: 0,
+                        openTrackPlayer(resolvedTracks[0].id, {
+                          playlistId: playlist.id,
                           autoStart: false,
                         })
                       }
@@ -2046,7 +2241,7 @@ export function GuidedTracks({
                       type="button"
                       onClick={() => {
                         if (suppressClickRef.current || isEditing) return;
-                        setActivePlayback({ track });
+                        openTrackPlayer(track.id);
                       }}
                       className={cn(
                         "flex min-w-0 flex-1 items-center gap-3 text-left",

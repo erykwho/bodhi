@@ -134,6 +134,7 @@ export const ptBrMessages: Messages = {
     wakeDimmedAria: "Despertar tela escurecida",
     tapToWake: "Toque em qualquer lugar para despertar",
     savePartialTitle: "Salvar esta sessão?",
+    endSessionTitle: "Encerrar esta sessão?",
     finishOpenTitle: "Sessão encerrada",
     meditatedFor: (duration: string) => `Você praticou por ${duration}.`,
     optionalNotePlaceholder: "Nota opcional de reflexão...",

@@ -65,6 +65,43 @@ body {
   animation: breathe 8s ease-in-out infinite;
 }
 
+@keyframes bodhi-slide-from-right {
+  0% {
+    transform: translate3d(24px, 0, 0);
+    opacity: 0.82;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes bodhi-slide-from-left {
+  0% {
+    transform: translate3d(-24px, 0, 0);
+    opacity: 0.82;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.animate-bodhi-slide-from-right {
+  animation: bodhi-slide-from-right 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-bodhi-slide-from-left {
+  animation: bodhi-slide-from-left 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bodhi-slide-from-right,
+  .animate-bodhi-slide-from-left {
+    animation: none;
+  }
+}
+
 @layer utilities {
   .pb-safe {
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));

@@ -35,6 +35,7 @@ import {
 } from "@bodhi/core/history/stats";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import { AppHeader } from "../../components/common/AppHeader";
+import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import {
   triggerSelectionHaptic,
   triggerSuccessHaptic,
@@ -163,11 +164,12 @@ export default function MeditationHistoryScreen() {
   };
 
   return (
-    <SafeAreaView
-      style={[styles.safe, { backgroundColor: colors.background }]}
-      edges={["top"]}
-    >
-      <AppHeader />
+    <SwipeableTabView tab="history" disabled={logModalOpen}>
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.background }]}
+        edges={["top"]}
+      >
+        <AppHeader />
 
       {!user ? (
         <View style={styles.emptyState}>
@@ -575,7 +577,8 @@ export default function MeditationHistoryScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+      </SafeAreaView>
+    </SwipeableTabView>
   );
 }
 

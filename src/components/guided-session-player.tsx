@@ -31,6 +31,7 @@ import {
 import { BodhiLogo } from "@/components/bodhi-logo";
 import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
+import { useSessionBackGuard } from "@/components/navigation-provider";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
 import { MeditationAudioEngine } from "@/lib/audio/engine";
 import { DEFAULT_END_BELL_ID, type BellSoundId } from "@/lib/audio/sounds";
@@ -890,6 +891,53 @@ export function GuidedSessionPlayer({
     playbackState,
   ]);
 
+  const handlePlayerBackRequest = useCallback((): "intercepted" | "allow" => {
+    if (isDimmed) {
+      setIsDimmed(false);
+      return "intercepted";
+    }
+    if (earlyStopElapsedSec !== null) {
+      return "intercepted";
+    }
+    if (playbackState === "completed") {
+      return "allow";
+    }
+
+    const liveElapsedMs =
+      accumulatedListenMsRef.current +
+      (playSegmentStartRef.current !== null
+        ? Math.max(0, Date.now() - playSegmentStartRef.current)
+        : 0);
+    const elapsedSec = Math.floor(liveElapsedMs / 1000);
+
+    if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
+      const flushedMs = flushListeningMs();
+      const flushedSec = Math.floor(flushedMs / 1000);
+      if (isExternalMode) {
+        setExternalElapsedMs(flushedMs);
+      } else {
+        pauseActivePlayer();
+      }
+      setPlaybackState("paused");
+      setEarlyStopElapsedSec(flushedSec);
+      return "intercepted";
+    }
+
+    if (!isExternalMode) {
+      pauseActivePlayer();
+    }
+    return "allow";
+  }, [
+    earlyStopElapsedSec,
+    flushListeningMs,
+    isDimmed,
+    isExternalMode,
+    pauseActivePlayer,
+    playbackState,
+  ]);
+
+  useSessionBackGuard(true, false, handlePlayerBackRequest);
+
   const handleSaveEarlyStop = useCallback(async () => {
     if (earlyStopElapsedSec === null) return;
     setIsSavingEarlyStop(true);
@@ -1548,6 +1596,7 @@ export function GuidedSessionPlayer({
               )}
               noteValue={noteInput}
               isSaving={isSavingEarlyStop}
+              canSave={isAuthenticated}
               onChangeNote={setNoteInput}
               onDiscard={onExit}
               onSave={() => void handleSaveEarlyStop()}

@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "@/components/i18n-provider";
+import { useOverlayHistory } from "@/components/navigation-provider";
 import {
   PlaylistImportPanel,
   type ImportedPlaylistPayloadResult,
@@ -107,6 +108,19 @@ export function PlaylistDetailView({
 
   const [isImportingIntoThis, setIsImportingIntoThis] =
     useState<boolean>(false);
+
+  const openPanelOverlayId = isImportingIntoThis
+    ? "playlist-detail-import"
+    : isAddingLibrary
+      ? "playlist-detail-add-library"
+      : null;
+
+  const handleClosePanelOverlay = useCallback(() => {
+    setIsImportingIntoThis(false);
+    setIsAddingLibrary(false);
+  }, []);
+
+  useOverlayHistory(openPanelOverlayId, handleClosePanelOverlay);
 
   const [removingTrackId, setRemovingTrackId] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{

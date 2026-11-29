@@ -110,7 +110,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && url.origin === self.location.origin) {
+          if (
+            response.ok &&
+            url.origin === self.location.origin &&
+            url.pathname === "/"
+          ) {
             const copy = response.clone();
             void caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
           }
