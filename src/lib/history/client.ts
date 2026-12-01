@@ -10,10 +10,13 @@ import {
 
 export type { SaveSessionPayload };
 
+const SESSION_SAVE_TIMEOUT_MS = 8_000;
+
 /**
  * Posts a session to Neon PostgreSQL via /api/sessions.
- * If the browser is offline or the network fails (and `offlineUserId` is provided),
- * queues the session locally so it syncs automatically once back online.
+ * If the browser is offline, the request times out, or the network fails
+ * (and `offlineUserId` is provided), queues the session locally so it syncs
+ * automatically once back online.
  */
 export async function saveMeditationSession(
   payload: SaveSessionPayload,
@@ -26,11 +29,18 @@ export async function saveMeditationSession(
     return offlineUserId ? enqueuePendingSession(offlineUserId, payload) : null;
   }
 
+  const controller =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), SESSION_SAVE_TIMEOUT_MS)
+    : null;
+
   try {
     const response = await fetch("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!response.ok) {
       // Queue only on transient server/network failures, not auth/validation rejections
@@ -45,6 +55,10 @@ export async function saveMeditationSession(
     return data.session ?? null;
   } catch {
     return offlineUserId ? enqueuePendingSession(offlineUserId, payload) : null;
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { createBodhiApiClient } from "@bodhi/core/api";
+import { BodhiApiError, createBodhiApiClient } from "@bodhi/core/api";
 import {
   clearMobileSession,
   getAccessToken,
@@ -15,6 +15,8 @@ export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_BASE_URL ||
   extra?.apiBaseUrl ||
   "https://bodhi.vercel.app";
+
+const MOBILE_API_TIMEOUT_MS = 12_000;
 
 type SessionExpiredListener = () => void;
 const sessionExpiredListeners = new Set<SessionExpiredListener>();
@@ -36,10 +38,12 @@ function notifySessionExpired(): void {
 
 const rawAuthClient = createBodhiApiClient({
   baseUrl: API_BASE_URL,
+  timeoutMs: MOBILE_API_TIMEOUT_MS,
 });
 
 export const bodhiApi = createBodhiApiClient({
   baseUrl: API_BASE_URL,
+  timeoutMs: MOBILE_API_TIMEOUT_MS,
   getAccessToken,
   async refreshAccessToken() {
     const refreshToken = await getRefreshToken();
@@ -53,9 +57,13 @@ export const bodhiApi = createBodhiApiClient({
       const fresh = await rawAuthClient.refreshSession(refreshToken);
       await saveMobileSession(fresh);
       return fresh.accessToken;
-    } catch {
-      await clearMobileSession();
-      notifySessionExpired();
+    } catch (err) {
+      // Only clear the stored session on explicit auth revocation; preserve cached
+      // offline state when token refresh fails due to degraded network or 5xx errors.
+      if (err instanceof BodhiApiError && (err.status === 401 || err.status === 403)) {
+        await clearMobileSession();
+        notifySessionExpired();
+      }
       return null;
     }
   },
