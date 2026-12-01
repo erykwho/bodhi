@@ -89,6 +89,7 @@ export type BodhiFetchFn = (
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    signal?: AbortSignal;
   }
 ) => Promise<BodhiFetchResponse>;
 
@@ -101,6 +102,8 @@ export interface BodhiApiClientConfig {
   refreshAccessToken?: () => Promise<string | null>;
   /** Custom fetch implementation (defaults to global fetch). */
   fetchFn?: BodhiFetchFn;
+  /** Optional per-request timeout in milliseconds (aborts hanging sockets on degraded networks). */
+  timeoutMs?: number;
 }
 
 export class BodhiApiError extends Error {
@@ -131,6 +134,10 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
 
 export function createBodhiApiClient(config: BodhiApiClientConfig) {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
+  const timeoutMs =
+    typeof config.timeoutMs === "number" && config.timeoutMs > 0
+      ? config.timeoutMs
+      : null;
   const fetchImpl: BodhiFetchFn =
     config.fetchFn ??
     ((input, init) =>
@@ -177,11 +184,30 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
           headers.Authorization = `Bearer ${token}`;
         }
       }
-      return fetchImpl(url, {
+
+      const init: {
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+        signal?: AbortSignal;
+      } = {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
+      };
+
+      if (timeoutMs !== null && typeof AbortController !== "undefined") {
+        const controller = new AbortController();
+        init.signal = controller.signal;
+        const timerId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetchImpl(url, init);
+        } finally {
+          clearTimeout(timerId);
+        }
+      }
+
+      return fetchImpl(url, init);
     };
 
     let response = await execute();

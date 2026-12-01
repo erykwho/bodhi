@@ -422,6 +422,84 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     ).toBeVisible();
   });
 
+  test("PWA cold-opens cleanly from Service Worker cache in Airplane Mode and under hanging/degraded internet", async ({
+    context,
+    page,
+  }) => {
+    const errors = trackRuntimeErrors(page);
+
+    await page.goto("/");
+    await expect(
+      page.getByRole("button", { name: "Iniciar Sessão" })
+    ).toBeVisible();
+
+    // Wait for Service Worker to become active and precache "/" + its /_next/static/* chunks
+    await page.evaluate(async () => {
+      if (!("serviceWorker" in navigator)) return;
+      await navigator.serviceWorker.ready;
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const cache = await caches.open("bodhi-offline-v11");
+        const keys = await cache.keys();
+        const urls = keys.map((req) => new URL(req.url).pathname);
+        const hasRoot = urls.includes("/");
+        const hasNextJs = urls.some(
+          (p) => p.startsWith("/_next/static/") && p.endsWith(".js")
+        );
+        const hasNextCss = urls.some(
+          (p) => p.startsWith("/_next/static/") && p.endsWith(".css")
+        );
+        if (hasRoot && hasNextJs && hasNextCss && navigator.serviceWorker.controller) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error("Timed out waiting for SW shell + static asset precache");
+    });
+
+    // 1. Cold reload in Airplane Mode: must open cleanly from cached "/" + /_next/static/* chunks
+    await context.setOffline(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("button", { name: "Iniciar Sessão" })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
+    await page.getByRole("button", { name: "Encerrar" }).click();
+
+    // 2. Simulate degraded/hanging internet (lie-fi): online=true, navigation hangs >10s
+    await context.setOffline(false);
+    const pendingRouteReleases: Array<() => void> = [];
+    await context.route("**/*", async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (req.isNavigationRequest() || url.pathname === "/") {
+        await new Promise<void>((resolve) => {
+          pendingRouteReleases.push(resolve);
+          setTimeout(resolve, 15_000);
+        });
+        await route.abort("timedout").catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+
+    const startTime = Date.now();
+    await page.goto("/?mode=open", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Sessão livre")).toBeVisible({ timeout: 7_000 });
+    const elapsedMs = Date.now() - startTime;
+    // Must open via SW 3s fallback instead of hanging for 15s
+    expect(elapsedMs).toBeLessThan(8_000);
+
+    // Clean up hung route promises before finishing test
+    await context.unrouteAll({ behavior: "ignoreErrors" });
+    for (const release of pendingRouteReleases) {
+      release();
+    }
+
+    expect(errors).toEqual([]);
+  });
+
   test("offline guided playlists render sub-selector, detail view, and queue player controls cleanly", async ({
     context,
     page,

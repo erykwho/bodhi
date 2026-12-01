@@ -169,4 +169,23 @@ describe("createBodhiApiClient", () => {
       }
     );
   });
+
+  it("aborts hanging requests when timeoutMs is configured", async () => {
+    const fetchFn = vi.fn(
+      (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("Request aborted"));
+          });
+        })
+    );
+
+    const client = createBodhiApiClient({
+      baseUrl: "https://bodhi.app",
+      timeoutMs: 25,
+      fetchFn,
+    });
+
+    await expect(client.listSessions()).rejects.toThrow("Request aborted");
+  });
 });
