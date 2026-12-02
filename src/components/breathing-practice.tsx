@@ -470,6 +470,7 @@ function RhythmicBreathingPractice({
     if (isAmbientMuted) {
       setIsAmbientMuted(false);
       if (sessionPhase === "running") {
+        audio.unlock({ ambientSound });
         audio.startAmbient(ambientSound, ambientVolume, 0.5);
       }
     } else {
