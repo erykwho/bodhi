@@ -62,12 +62,15 @@ interface ActiveBreathBufferCue {
 const SILENT_UNLOCK_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA";
 
+const CONTEXT_RESUME_TIMEOUT_MS = 1500;
+const LIVENESS_PROBE_DELAY_MS = 180;
+
 /**
  * Self-contained offline-first Web Audio API engine for meditation bells,
  * ambient soundscapes, and decoded in-RAM multi-sample CC0 human nasal breath cues.
- * Configures iOS "playback" audio session so all practice audio plays reliably
- * even when the device's hardware Silent switch is enabled — without relying on
- * HTML5 <audio> (AVPlayer) for recurring breathing phase playback.
+ * Configures iOS "playback" audio session and recovers from backgrounding /
+ * WebKit "interrupted" / stalled AudioContext states so practice audio plays
+ * reliably across app switches and with the hardware Silent switch enabled.
  */
 export class MeditationAudioEngine implements MeditationAudioPort {
   private ctx: AudioContext | null = null;
@@ -77,6 +80,7 @@ export class MeditationAudioEngine implements MeditationAudioPort {
   private ambientGraph: ActiveAmbientGraph | null = null;
   private ambientPlayToken = 0;
   private ambientVolume = 0.35;
+  private rawAudioBytes = new Map<string, ArrayBuffer>();
   private audioBuffers = new Map<string, AudioBuffer>();
   private audioBufferLoads = new Map<string, Promise<AudioBuffer | null>>();
   private activeBreathCue: ActiveBreathBufferCue | null = null;
@@ -93,37 +97,367 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     outputGain: GainNode;
   } | null = null;
   private bellPreviewToken = 0;
+  private wasBackgrounded = false;
+  private contextStalled = false;
+  private resumePromise: Promise<boolean> | null = null;
+  private resumePromiseCtx: AudioContext | null = null;
+  private livenessProbeTimer: ReturnType<typeof setTimeout> | null = null;
+  private gestureRecoveryArmed = false;
+  private lifecycleListenersBound = false;
+  private disposed = false;
+
+  constructor() {
+    this.bindLifecycleListeners();
+  }
+
+  private readonly onVisibilityChange = (): void => {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
+      this.handleBackgroundEnter();
+    } else if (document.visibilityState === "visible") {
+      this.handleForegroundReturn();
+    }
+  };
+
+  private readonly onPageHide = (): void => {
+    this.handleBackgroundEnter();
+  };
+
+  private readonly onPageShow = (): void => {
+    this.handleForegroundReturn();
+  };
+
+  private readonly onContextStateChange = (): void => {
+    if (this.disposed || !this.ctx) return;
+    const state = this.ctx.state as string;
+
+    if (state === "interrupted" || state === "closed") {
+      this.silentSwitchUnlocked = false;
+      if (state === "closed") {
+        this.contextStalled = true;
+        if (!this.isPreviewing && this.activeSoundId !== "silence") {
+          this.armGestureRecovery();
+        }
+        return;
+      }
+
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        const ctx = this.ctx;
+        void this.waitForRunningContext(ctx).then((running) => {
+          if (this.disposed || this.ctx !== ctx) return;
+          if (!running) {
+            this.contextStalled = true;
+            if (!this.isPreviewing && this.activeSoundId !== "silence") {
+              this.armGestureRecovery();
+            }
+          }
+        });
+      }
+      return;
+    }
+
+    if (state === "running") {
+      this.contextStalled = false;
+    }
+  };
+
+  private readonly onGestureRecovery = (): void => {
+    this.disarmGestureRecovery();
+    if (this.disposed) return;
+
+    const activeAmbient =
+      !this.isPreviewing && this.activeSoundId !== "silence"
+        ? this.activeSoundId
+        : null;
+    const activeVolume = this.ambientVolume;
+
+    if (activeAmbient) {
+      const state = this.ctx ? (this.ctx.state as string) : null;
+      if (
+        !this.ctx ||
+        state !== "running" ||
+        this.contextStalled ||
+        this.wasBackgrounded
+      ) {
+        this.recycleContext();
+        this.configurePlaybackAudioSession(true);
+        this.unlockSilentSwitchBridge(true);
+        this.ensureContext();
+        this.wasBackgrounded = false;
+        this.contextStalled = false;
+        this.startAmbient(activeAmbient, activeVolume, 0.35);
+      } else {
+        this.configurePlaybackAudioSession(true);
+        this.unlockSilentSwitchBridge(true);
+      }
+      return;
+    }
+
+    if (
+      this.ctx &&
+      ((this.ctx.state as string) !== "running" || this.contextStalled)
+    ) {
+      this.unlock();
+    }
+  };
+
+  private bindLifecycleListeners(): void {
+    if (this.lifecycleListenersBound) return;
+    if (
+      typeof document !== "undefined" &&
+      typeof document.addEventListener === "function"
+    ) {
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    if (
+      typeof window !== "undefined" &&
+      typeof window.addEventListener === "function"
+    ) {
+      window.addEventListener("pagehide", this.onPageHide);
+      window.addEventListener("pageshow", this.onPageShow);
+    }
+    this.lifecycleListenersBound = true;
+  }
+
+  private unbindLifecycleListeners(): void {
+    this.disarmGestureRecovery();
+    if (!this.lifecycleListenersBound) return;
+    if (
+      typeof document !== "undefined" &&
+      typeof document.removeEventListener === "function"
+    ) {
+      document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    if (
+      typeof window !== "undefined" &&
+      typeof window.removeEventListener === "function"
+    ) {
+      window.removeEventListener("pagehide", this.onPageHide);
+      window.removeEventListener("pageshow", this.onPageShow);
+    }
+    this.lifecycleListenersBound = false;
+  }
+
+  private handleBackgroundEnter(): void {
+    if (this.disposed) return;
+    this.wasBackgrounded = true;
+    this.silentSwitchUnlocked = false;
+    this.clearLivenessProbe();
+  }
+
+  private handleForegroundReturn(): void {
+    if (this.disposed) return;
+    this.configurePlaybackAudioSession(true);
+
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    const hasActiveAmbient =
+      !this.isPreviewing && this.activeSoundId !== "silence";
+    const state = ctx.state as string;
+
+    if (state === "closed") {
+      this.contextStalled = true;
+      if (hasActiveAmbient) {
+        this.armGestureRecovery();
+      }
+      return;
+    }
+
+    if (state !== "running") {
+      void this.waitForRunningContext(ctx).then((running) => {
+        if (this.disposed || this.ctx !== ctx) return;
+        if (!running) {
+          this.contextStalled = true;
+          if (hasActiveAmbient) {
+            this.armGestureRecovery();
+          }
+          return;
+        }
+        if (hasActiveAmbient) {
+          this.scheduleLivenessProbe(ctx);
+        }
+      });
+      return;
+    }
+
+    if (hasActiveAmbient) {
+      this.scheduleLivenessProbe(ctx);
+    }
+  }
+
+  private clearLivenessProbe(): void {
+    if (this.livenessProbeTimer) {
+      clearTimeout(this.livenessProbeTimer);
+      this.livenessProbeTimer = null;
+    }
+  }
+
+  private scheduleLivenessProbe(ctx: AudioContext): void {
+    this.clearLivenessProbe();
+    const t0 = ctx.currentTime;
+    this.livenessProbeTimer = setTimeout(() => {
+      this.livenessProbeTimer = null;
+      if (this.disposed || this.ctx !== ctx) return;
+      if ((ctx.state as string) !== "running" || ctx.currentTime <= t0) {
+        this.contextStalled = true;
+        if (!this.isPreviewing && this.activeSoundId !== "silence") {
+          this.armGestureRecovery();
+        }
+      }
+    }, LIVENESS_PROBE_DELAY_MS);
+  }
+
+  private armGestureRecovery(): void {
+    if (this.gestureRecoveryArmed || this.disposed) return;
+    if (
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
+      return;
+    }
+    this.gestureRecoveryArmed = true;
+    window.addEventListener("pointerdown", this.onGestureRecovery, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("touchstart", this.onGestureRecovery, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("keydown", this.onGestureRecovery, {
+      capture: true,
+      passive: true,
+    });
+  }
+
+  private disarmGestureRecovery(): void {
+    if (!this.gestureRecoveryArmed) return;
+    this.gestureRecoveryArmed = false;
+    if (
+      typeof window === "undefined" ||
+      typeof window.removeEventListener !== "function"
+    ) {
+      return;
+    }
+    window.removeEventListener("pointerdown", this.onGestureRecovery, {
+      capture: true,
+    });
+    window.removeEventListener("touchstart", this.onGestureRecovery, {
+      capture: true,
+    });
+    window.removeEventListener("keydown", this.onGestureRecovery, {
+      capture: true,
+    });
+  }
+
+  private isPlaybackIdle(): boolean {
+    return (
+      this.ambientGraph === null &&
+      this.activeBreathCue === null &&
+      this.activeBellPreview === null &&
+      this.activeSoundId === "silence"
+    );
+  }
 
   /**
-   * Requests the "playback" AudioSession category (iOS Safari 16.4+ / iOS 17-18+)
-   * so bells, ambient soundscapes, and breathing cues bypass the hardware Silent switch.
+   * Tears down a closed, interrupted, or background-stalled AudioContext so a fresh
+   * AudioContext can be created synchronously inside the next user gesture.
+   * Preserves raw MP3 ArrayBuffers in RAM for instant, offline-safe re-decoding.
    */
-  private configurePlaybackAudioSession(): void {
-    if (typeof navigator === "undefined") return;
-    const nav = navigator as NavigatorWithAudioSession;
-    if (nav.audioSession && nav.audioSession.type !== "playback") {
-      try {
-        nav.audioSession.type = "playback";
-      } catch {
-        // Ignore on platforms where audioSession.type is unsupported or read-only
+  private recycleContext(): void {
+    this.clearLivenessProbe();
+    this.stopBellPreview();
+    this.stopBreathingCue(0);
+    this.teardownAmbientImmediate();
+    this.resumePromise = null;
+    this.resumePromiseCtx = null;
+    this.contextStalled = false;
+
+    const oldCtx = this.ctx;
+    this.ctx = null;
+
+    this.audioBuffers.clear();
+    this.audioBufferLoads.clear();
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+    this.brownNoiseBuffer = null;
+
+    if (oldCtx) {
+      if (typeof oldCtx.removeEventListener === "function") {
+        try {
+          oldCtx.removeEventListener("statechange", this.onContextStateChange);
+        } catch {
+          // Ignore
+        }
+      }
+      if ((oldCtx.state as string) !== "closed") {
+        try {
+          const closeResult = oldCtx.close();
+          if (closeResult && typeof closeResult.catch === "function") {
+            void closeResult.catch(() => {
+              // Ignore close failures on already-closing contexts
+            });
+          }
+        } catch {
+          // Ignore
+        }
       }
     }
   }
 
   /**
-   * Plays a 50ms silent HTML5 <audio> clip once during a user gesture to nudge
-   * older iOS Safari / standalone PWA sessions into the "playback" AVAudioSession category.
+   * Requests the "playback" AudioSession category (iOS Safari 16.4+ / iOS 17-18+)
+   * so bells, ambient soundscapes, and breathing cues bypass the hardware Silent switch.
+   * When `force` is true (e.g., after returning from background), cycles through "auto"
+   * so WebKit re-applies the native AVAudioSession category even if JS still reads "playback".
    */
-  private unlockSilentSwitchBridge(): void {
-    if (this.silentSwitchUnlocked || typeof Audio === "undefined") return;
+  private configurePlaybackAudioSession(force = false): void {
+    if (typeof navigator === "undefined") return;
+    const nav = navigator as NavigatorWithAudioSession;
+    if (!nav.audioSession) return;
+
+    try {
+      if (force && nav.audioSession.type === "playback") {
+        nav.audioSession.type = "auto";
+      }
+      if (nav.audioSession.type !== "playback") {
+        nav.audioSession.type = "playback";
+      }
+    } catch {
+      // Ignore on platforms where audioSession.type is unsupported or read-only
+    }
+  }
+
+  /**
+   * Plays a 50ms silent HTML5 <audio> clip during a user gesture to nudge
+   * iOS Safari / standalone PWA sessions into the "playback" AVAudioSession category.
+   * Re-arms automatically after backgrounding or AudioContext interruption.
+   */
+  private unlockSilentSwitchBridge(force = false): void {
+    if ((!force && this.silentSwitchUnlocked) || typeof Audio === "undefined") {
+      return;
+    }
     this.silentSwitchUnlocked = true;
 
     try {
-      const el = new Audio(SILENT_UNLOCK_WAV_DATA_URI);
-      el.setAttribute("playsinline", "true");
-      el.preload = "auto";
-      el.volume = 0.01;
-      this.silentUnlockAudio = el;
+      let el = this.silentUnlockAudio;
+      if (!el) {
+        el = new Audio(SILENT_UNLOCK_WAV_DATA_URI);
+        el.setAttribute("playsinline", "true");
+        el.preload = "auto";
+        el.volume = 0.01;
+        this.silentUnlockAudio = el;
+      } else {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // Ignore if seekable range is not initialized yet
+        }
+      }
 
       const promise = el.play();
       if (promise && typeof promise.catch === "function") {
@@ -162,6 +496,8 @@ export class MeditationAudioEngine implements MeditationAudioPort {
   /**
    * Fetches and decodes a bundled MP3 sample (bell, nature ambient, or breath cue)
    * into an in-memory Web Audio AudioBuffer (served from Service Worker cache offline).
+   * Preserves raw ArrayBuffer bytes in RAM so AudioContext recycling re-decodes without
+   * issuing extra network requests.
    */
   private loadAudioBuffer(
     ctx: AudioContext,
@@ -173,25 +509,38 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     const inflight = this.audioBufferLoads.get(src);
     if (inflight) return inflight;
 
-    if (typeof fetch === "undefined") {
+    const rawBytes = this.rawAudioBytes.get(src);
+    if (!rawBytes && typeof fetch === "undefined") {
       return Promise.resolve(null);
     }
 
-    const loadPromise = fetch(src)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.arrayBuffer();
-      })
+    const bytesPromise = rawBytes
+      ? Promise.resolve(rawBytes)
+      : fetch(src)
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.arrayBuffer();
+          })
+          .then((buf) => {
+            if (!this.disposed) {
+              this.rawAudioBytes.set(src, buf);
+            }
+            return buf;
+          });
+
+    const loadPromise = bytesPromise
       .then((buf) => this.decodeAudioBuffer(ctx, buf))
       .then((decoded) => {
-        // Keep buffer only if engine wasn't disposed while decoding
-        if (this.ctx === ctx) {
+        // Keep buffer only if engine wasn't disposed or recycled while decoding
+        if (!this.disposed && this.ctx === ctx) {
           this.audioBuffers.set(src, decoded);
         }
         return decoded;
       })
       .catch(() => {
-        this.audioBufferLoads.delete(src);
+        if (this.audioBufferLoads.get(src) === loadPromise) {
+          this.audioBufferLoads.delete(src);
+        }
         return null;
       });
 
@@ -241,42 +590,115 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     }
   }
 
+  private waitForRunningContext(ctx: AudioContext): Promise<boolean> {
+    if (this.disposed || this.ctx !== ctx) {
+      return Promise.resolve(false);
+    }
+    const state = ctx.state as string;
+    if (state === "running") {
+      return Promise.resolve(true);
+    }
+    if (state === "closed") {
+      return Promise.resolve(false);
+    }
+    if (this.resumePromise && this.resumePromiseCtx === ctx) {
+      return this.resumePromise;
+    }
+
+    const promise = new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        if (this.resumePromise === promise) {
+          this.resumePromise = null;
+          this.resumePromiseCtx = null;
+        }
+        resolve(ok);
+      };
+
+      const timeoutId = setTimeout(() => {
+        finish(this.ctx === ctx && (ctx.state as string) === "running");
+      }, CONTEXT_RESUME_TIMEOUT_MS);
+
+      try {
+        const res = ctx.resume();
+        if (res && typeof res.then === "function") {
+          void res.then(
+            () =>
+              finish(this.ctx === ctx && (ctx.state as string) === "running"),
+            () => finish(false)
+          );
+        } else {
+          finish(this.ctx === ctx && (ctx.state as string) === "running");
+        }
+      } catch {
+        finish(false);
+      }
+    });
+
+    this.resumePromise = promise;
+    this.resumePromiseCtx = ctx;
+    return promise;
+  }
+
   private ensureContext(): AudioContext | null {
-    if (typeof window === "undefined") return null;
+    if (this.disposed || typeof window === "undefined") return null;
     this.configurePlaybackAudioSession();
+
+    if (this.ctx && (this.ctx.state as string) === "closed") {
+      this.recycleContext();
+    }
 
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ?? (window as WebkitWindow).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      if (typeof this.ctx.addEventListener === "function") {
+        this.ctx.addEventListener("statechange", this.onContextStateChange);
+      }
     }
 
     // Resume both "suspended" and iOS Safari's proprietary "interrupted" state
-    if (this.ctx.state !== "running") {
-      try {
-        const res = this.ctx.resume();
-        if (res && typeof res.catch === "function") {
-          void res.catch(() => {
-            // Ignore autoplay restriction outside user gesture
-          });
-        }
-      } catch {
-        // Ignore if context is already closing
-      }
+    if ((this.ctx.state as string) !== "running") {
+      void this.waitForRunningContext(this.ctx);
     }
 
     return this.ctx;
   }
 
   /**
-   * Unlocks the AudioContext, enables iOS "playback" audio session (Silent switch bypass),
+   * Unlocks (or synchronously recycles if closed, interrupted, stalled, or returning
+   * idle from background) the AudioContext, re-enables iOS "playback" audio session,
    * and preloads in-memory AudioBuffers for active breathing cues, bells, and nature ambients.
    */
   public unlock(options?: AudioUnlockOptions): void {
-    this.configurePlaybackAudioSession();
+    if (this.disposed) return;
+
+    const existingState = this.ctx ? (this.ctx.state as string) : null;
+    const shouldRecycle =
+      this.ctx !== null &&
+      (existingState === "closed" ||
+        existingState === "interrupted" ||
+        this.contextStalled ||
+        (this.wasBackgrounded && this.isPlaybackIdle()));
+
+    const forceSessionRefresh = this.wasBackgrounded || shouldRecycle;
+
+    if (shouldRecycle) {
+      this.recycleContext();
+    }
+
+    this.configurePlaybackAudioSession(forceSessionRefresh);
     const ctx = this.ensureContext();
-    this.unlockSilentSwitchBridge();
+    this.unlockSilentSwitchBridge(forceSessionRefresh);
+
+    this.wasBackgrounded = false;
+    this.contextStalled = false;
+    this.disarmGestureRecovery();
+
     if (!ctx || !options) return;
 
     if (options.inhaleSec !== undefined || options.exhaleSec !== undefined) {
@@ -409,56 +831,69 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     if (!ctx) return;
 
     const token = ++this.bellPreviewToken;
-    const outputGain = ctx.createGain();
     const gainScale = Math.pow(clampedVolume, 0.85);
-    outputGain.gain.setValueAtTime(gainScale, ctx.currentTime);
-    outputGain.connect(ctx.destination);
+    const playPreviewWithGain = (
+      readyCtx: AudioContext,
+      decoded: AudioBuffer | null
+    ) => {
+      if (
+        this.disposed ||
+        this.ctx !== readyCtx ||
+        this.bellPreviewToken !== token ||
+        (readyCtx.state as string) === "closed"
+      ) {
+        return;
+      }
+      if (decoded) {
+        const outputGain = readyCtx.createGain();
+        outputGain.gain.setValueAtTime(gainScale, readyCtx.currentTime);
+        outputGain.connect(readyCtx.destination);
+        this.playBellBufferNode(readyCtx, decoded, outputGain, true);
+        return;
+      }
+      if (this.isOffline()) {
+        const outputGain = readyCtx.createGain();
+        outputGain.gain.setValueAtTime(gainScale, readyCtx.currentTime);
+        outputGain.connect(readyCtx.destination);
+        this.activeBellPreview = { source: null, outputGain };
+        this.playSynthBellFallback(readyCtx, soundId, outputGain);
+      }
+    };
 
     const option = getBellSoundOption(soundId);
+    const isCtxRunning = (ctx.state as string) === "running";
     if (option.kind === "file" && option.src) {
       const cached = this.audioBuffers.get(option.src);
-      if (cached) {
-        this.playBellBufferNode(ctx, cached, outputGain, true);
+      if (cached && isCtxRunning) {
+        playPreviewWithGain(ctx, cached);
         return;
       }
 
-      void this.loadAudioBuffer(ctx, option.src).then((decoded) => {
-        if (this.ctx !== ctx || this.bellPreviewToken !== token) {
-          try {
-            outputGain.disconnect();
-          } catch {
-            // Ignore
-          }
-          return;
+      const readyPromise = isCtxRunning
+        ? Promise.resolve(true)
+        : this.waitForRunningContext(ctx);
+      const bufferPromise = cached
+        ? Promise.resolve(cached)
+        : this.loadAudioBuffer(ctx, option.src);
+
+      void Promise.all([readyPromise, bufferPromise]).then(
+        ([isRunning, decoded]) => {
+          if (!isRunning) return;
+          playPreviewWithGain(ctx, decoded);
         }
-        if (decoded) {
-          this.playBellBufferNode(ctx, decoded, outputGain, true);
-          return;
-        }
-        if (this.isOffline()) {
-          this.activeBellPreview = { source: null, outputGain };
-          this.playSynthBellFallback(ctx, soundId, outputGain);
-        } else {
-          try {
-            outputGain.disconnect();
-          } catch {
-            // Ignore
-          }
-        }
-      });
+      );
       return;
     }
 
-    if (this.isOffline()) {
-      this.activeBellPreview = { source: null, outputGain };
-      this.playSynthBellFallback(ctx, soundId, outputGain);
-    } else {
-      try {
-        outputGain.disconnect();
-      } catch {
-        // Ignore
-      }
+    if (isCtxRunning) {
+      playPreviewWithGain(ctx, null);
+      return;
     }
+
+    void this.waitForRunningContext(ctx).then((isRunning) => {
+      if (!isRunning) return;
+      playPreviewWithGain(ctx, null);
+    });
   }
 
   private playSynthBellFallback(
@@ -499,55 +934,68 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const outputGain = ctx.createGain();
     // Fuller curve so bells project clearly across typical slider positions (50%-100%)
     const gainScale = Math.pow(clampedVolume, 0.85);
-    outputGain.gain.setValueAtTime(gainScale, ctx.currentTime);
-    outputGain.connect(ctx.destination);
+    const playWithGain = (
+      readyCtx: AudioContext,
+      decoded: AudioBuffer | null
+    ) => {
+      if (
+        this.disposed ||
+        this.ctx !== readyCtx ||
+        (readyCtx.state as string) === "closed"
+      ) {
+        return;
+      }
+      if (decoded) {
+        const outputGain = readyCtx.createGain();
+        outputGain.gain.setValueAtTime(gainScale, readyCtx.currentTime);
+        outputGain.connect(readyCtx.destination);
+        this.playBellBufferNode(readyCtx, decoded, outputGain);
+        return;
+      }
+      if (this.isOffline()) {
+        const outputGain = readyCtx.createGain();
+        outputGain.gain.setValueAtTime(gainScale, readyCtx.currentTime);
+        outputGain.connect(readyCtx.destination);
+        this.playSynthBellFallback(readyCtx, soundId, outputGain);
+      }
+    };
 
     const option = getBellSoundOption(soundId);
+    const isCtxRunning = (ctx.state as string) === "running";
     if (option.kind === "file" && option.src) {
       const cached = this.audioBuffers.get(option.src);
-      if (cached) {
-        this.playBellBufferNode(ctx, cached, outputGain);
+      if (cached && isCtxRunning) {
+        playWithGain(ctx, cached);
         return;
       }
 
-      void this.loadAudioBuffer(ctx, option.src).then((decoded) => {
-        if (this.ctx !== ctx) {
-          try {
-            outputGain.disconnect();
-          } catch {
-            // Ignore
-          }
-          return;
+      const readyPromise = isCtxRunning
+        ? Promise.resolve(true)
+        : this.waitForRunningContext(ctx);
+      const bufferPromise = cached
+        ? Promise.resolve(cached)
+        : this.loadAudioBuffer(ctx, option.src);
+
+      void Promise.all([readyPromise, bufferPromise]).then(
+        ([isRunning, decoded]) => {
+          if (!isRunning) return;
+          playWithGain(ctx, decoded);
         }
-        if (decoded) {
-          this.playBellBufferNode(ctx, decoded, outputGain);
-          return;
-        }
-        if (this.isOffline()) {
-          this.playSynthBellFallback(ctx, soundId, outputGain);
-        } else {
-          try {
-            outputGain.disconnect();
-          } catch {
-            // Ignore
-          }
-        }
-      });
+      );
       return;
     }
 
-    if (this.isOffline()) {
-      this.playSynthBellFallback(ctx, soundId, outputGain);
-    } else {
-      try {
-        outputGain.disconnect();
-      } catch {
-        // Ignore
-      }
+    if (isCtxRunning) {
+      playWithGain(ctx, null);
+      return;
     }
+
+    void this.waitForRunningContext(ctx).then((isRunning) => {
+      if (!isRunning) return;
+      playWithGain(ctx, null);
+    });
   }
 
   /**
@@ -655,7 +1103,8 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     const triggeredAtMs = Date.now();
 
     const cached = this.audioBuffers.get(spec.src);
-    if (cached) {
+    const isCtxRunning = (ctx.state as string) === "running";
+    if (cached && isCtxRunning) {
       this.startBreathBufferNode(
         ctx,
         cached,
@@ -667,22 +1116,37 @@ export class MeditationAudioEngine implements MeditationAudioPort {
       return;
     }
 
-    // First-ever play before decode completes (~15-30ms from SW cache): decode & sync to elapsed time
-    void this.loadAudioBuffer(ctx, spec.src).then((decoded) => {
-      if (!decoded || this.breathPlayToken !== token || this.ctx !== ctx) {
-        return;
+    const readyPromise = isCtxRunning
+      ? Promise.resolve(true)
+      : this.waitForRunningContext(ctx);
+    const bufferPromise = cached
+      ? Promise.resolve(cached)
+      : this.loadAudioBuffer(ctx, spec.src);
+
+    // Wait for both AudioContext resume and RAM/SW buffer decode, then sync to elapsed time
+    void Promise.all([readyPromise, bufferPromise]).then(
+      ([isRunning, decoded]) => {
+        if (
+          !isRunning ||
+          !decoded ||
+          this.disposed ||
+          this.breathPlayToken !== token ||
+          this.ctx !== ctx
+        ) {
+          return;
+        }
+        const elapsedSec = Math.max(0, (Date.now() - triggeredAtMs) / 1000);
+        if (targetDurationSec - elapsedSec < 0.25) return;
+        this.startBreathBufferNode(
+          ctx,
+          decoded,
+          targetDurationSec,
+          clampedVolume,
+          elapsedSec,
+          token
+        );
       }
-      const elapsedSec = Math.max(0, (Date.now() - triggeredAtMs) / 1000);
-      if (targetDurationSec - elapsedSec < 0.25) return;
-      this.startBreathBufferNode(
-        ctx,
-        decoded,
-        targetDurationSec,
-        clampedVolume,
-        elapsedSec,
-        token
-      );
-    });
+    );
   }
 
   private startBreathBufferNode(
@@ -1261,51 +1725,86 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     this.activeSoundId = soundId;
 
     const option = getAmbientSoundOption(soundId);
+    const isCtxRunning = (ctx.state as string) === "running";
+
     if (option.kind === "file" && option.src) {
       const cachedBuffer = this.audioBuffers.get(option.src);
-      if (cachedBuffer) {
+      if (cachedBuffer && isCtxRunning) {
         const graph = this.buildFileAmbientGraph(ctx, cachedBuffer);
         this.activateAmbientGraph(ctx, graph, volume, fadeInSeconds);
         return;
       }
 
-      void this.loadAudioBuffer(ctx, option.src).then((decoded) => {
-        if (
-          this.ambientPlayToken !== token ||
-          this.ctx !== ctx ||
-          this.activeSoundId !== soundId
-        ) {
-          return;
+      const readyPromise = isCtxRunning
+        ? Promise.resolve(true)
+        : this.waitForRunningContext(ctx);
+      const bufferPromise = cachedBuffer
+        ? Promise.resolve(cachedBuffer)
+        : this.loadAudioBuffer(ctx, option.src);
+
+      void Promise.all([readyPromise, bufferPromise]).then(
+        ([isRunning, decoded]) => {
+          if (
+            !isRunning ||
+            this.disposed ||
+            this.ambientPlayToken !== token ||
+            this.ctx !== ctx ||
+            this.activeSoundId !== soundId
+          ) {
+            return;
+          }
+          if (decoded) {
+            const graph = this.buildFileAmbientGraph(ctx, decoded);
+            this.activateAmbientGraph(
+              ctx,
+              graph,
+              this.ambientVolume,
+              fadeInSeconds
+            );
+            return;
+          }
+          if (this.isOffline()) {
+            const fallbackGraph = this.buildAmbientGraph(
+              ctx,
+              soundId,
+              ctx.currentTime
+            );
+            this.activateAmbientGraph(
+              ctx,
+              fallbackGraph,
+              this.ambientVolume,
+              fadeInSeconds
+            );
+          }
         }
-        if (decoded) {
-          const graph = this.buildFileAmbientGraph(ctx, decoded);
-          this.activateAmbientGraph(
-            ctx,
-            graph,
-            this.ambientVolume,
-            fadeInSeconds
-          );
-          return;
-        }
-        if (this.isOffline()) {
-          const fallbackGraph = this.buildAmbientGraph(
-            ctx,
-            soundId,
-            ctx.currentTime
-          );
-          this.activateAmbientGraph(
-            ctx,
-            fallbackGraph,
-            this.ambientVolume,
-            fadeInSeconds
-          );
-        }
-      });
+      );
       return;
     }
 
-    const graph = this.buildAmbientGraph(ctx, soundId, ctx.currentTime);
-    this.activateAmbientGraph(ctx, graph, volume, fadeInSeconds);
+    if (isCtxRunning) {
+      const graph = this.buildAmbientGraph(ctx, soundId, ctx.currentTime);
+      this.activateAmbientGraph(ctx, graph, volume, fadeInSeconds);
+      return;
+    }
+
+    void this.waitForRunningContext(ctx).then((isRunning) => {
+      if (
+        !isRunning ||
+        this.disposed ||
+        this.ambientPlayToken !== token ||
+        this.ctx !== ctx ||
+        this.activeSoundId !== soundId
+      ) {
+        return;
+      }
+      const graph = this.buildAmbientGraph(ctx, soundId, ctx.currentTime);
+      this.activateAmbientGraph(
+        ctx,
+        graph,
+        this.ambientVolume,
+        fadeInSeconds
+      );
+    });
   }
 
   private buildFileAmbientGraph(
@@ -1513,6 +2012,8 @@ export class MeditationAudioEngine implements MeditationAudioPort {
    */
   public stopAmbient(fadeOutSeconds = 0.8): void {
     this.clearPreviewTimer();
+    this.clearLivenessProbe();
+    this.disarmGestureRecovery();
     this.isPreviewing = false;
     this.ambientPlayToken += 1;
 
@@ -1581,13 +2082,22 @@ export class MeditationAudioEngine implements MeditationAudioPort {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.unbindLifecycleListeners();
     this.clearPreviewTimer();
+    this.clearLivenessProbe();
     this.stopBellPreview();
     this.cancelBellStrikes();
     this.stopBreathingCue(0);
     this.ambientPlayToken += 1;
+    this.rawAudioBytes.clear();
     this.audioBuffers.clear();
     this.audioBufferLoads.clear();
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+    this.brownNoiseBuffer = null;
+    this.resumePromise = null;
+    this.resumePromiseCtx = null;
     if (this.silentUnlockAudio) {
       try {
         this.silentUnlockAudio.pause();
@@ -1597,9 +2107,29 @@ export class MeditationAudioEngine implements MeditationAudioPort {
       this.silentUnlockAudio = null;
     }
     this.silentSwitchUnlocked = false;
+    this.wasBackgrounded = false;
+    this.contextStalled = false;
     this.teardownAmbientImmediate();
     if (this.ctx) {
-      void this.ctx.close();
+      if (typeof this.ctx.removeEventListener === "function") {
+        try {
+          this.ctx.removeEventListener("statechange", this.onContextStateChange);
+        } catch {
+          // Ignore
+        }
+      }
+      if ((this.ctx.state as string) !== "closed") {
+        try {
+          const closeResult = this.ctx.close();
+          if (closeResult && typeof closeResult.catch === "function") {
+            void closeResult.catch(() => {
+              // Ignore
+            });
+          }
+        } catch {
+          // Ignore
+        }
+      }
       this.ctx = null;
     }
   }

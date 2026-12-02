@@ -86,6 +86,10 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   private sessionConfigured = false;
 
   private ensureContext(): AudioContext {
+    if (this.ctx && (this.ctx.state as string) === "closed") {
+      this.ctx = null;
+      this.noiseBuffers.clear();
+    }
     if (!this.ctx) {
       this.ctx = new AudioContext();
     }
@@ -95,29 +99,38 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
     return this.ctx;
   }
 
-  private configureNativeAudioSession(): void {
-    if (this.sessionConfigured) return;
-    this.sessionConfigured = true;
+  private configureNativeAudioSession(forceReactivate = false): void {
+    if (!this.sessionConfigured) {
+      this.sessionConfigured = true;
+      try {
+        AudioManager.setSystemOptions({
+          ios: {
+            category: "playback",
+            mode: "default",
+            allowHaptics: true,
+            notifyOthersOnDeactivation: true,
+          },
+        });
+        void AudioManager.setAudioSessionActivity(true).catch(() => {});
+      } catch {
+        // Safe no-op in non-native test runtimes
+      }
 
-    try {
-      AudioManager.setSystemOptions({
-        ios: {
-          category: "playback",
-          mode: "default",
-          allowHaptics: true,
-          notifyOthersOnDeactivation: true,
-        },
-      });
-      void AudioManager.setAudioSessionActivity(true).catch(() => {});
-    } catch {
-      // Safe no-op in non-native test runtimes
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: "doNotMix",
+      }).catch(() => {});
+      return;
     }
 
-    void setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: "doNotMix",
-    }).catch(() => {});
+    if (forceReactivate) {
+      try {
+        void AudioManager.setAudioSessionActivity(true).catch(() => {});
+      } catch {
+        // Safe no-op in non-native test runtimes
+      }
+    }
   }
 
   private async loadBundledBuffer(
@@ -155,7 +168,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   }
 
   public unlock(options?: AudioUnlockOptions): void {
-    this.configureNativeAudioSession();
+    this.configureNativeAudioSession(true);
     this.ensureContext();
 
     const bells = options?.bells ?? [DEFAULT_START_BELL_ID, DEFAULT_END_BELL_ID];

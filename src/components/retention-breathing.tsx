@@ -560,6 +560,7 @@ export function RetentionBreathing({
     if (isAmbientMuted) {
       setIsAmbientMuted(false);
       if (sessionPhase === "running") {
+        audio.unlock({ ambientSound });
         audio.startAmbient(ambientSound, ambientVolume, 0.5);
       }
     } else {
@@ -653,6 +654,11 @@ export function RetentionBreathing({
     transitionToStage("recoveryInhale", now);
 
     const audio = getAudioEngine();
+    audio.unlock({
+      inhaleSec: RECOVERY_INHALE_SEC,
+      exhaleSec: RECOVERY_EXHALE_SEC,
+      bells: ["singing-bowl", "soft-chime"],
+    });
     audio.playBreathingCue("inhale", cueMode, bellVolume, RECOVERY_INHALE_SEC);
     if (hapticsEnabled) {
       triggerHaptic(28);

@@ -487,6 +487,7 @@ export function MeditationTimer({
     if (isAmbientMuted) {
       setIsAmbientMuted(false);
       if (phase === "running") {
+        audio.unlock({ ambientSound: selectedSound });
         audio.startAmbient(selectedSound, ambientVolume, 0.5);
       }
     } else {
@@ -692,6 +693,7 @@ export function MeditationTimer({
     if (openEnded) {
       const audio = getAudioEngine();
       audio.stopAmbient(1.0);
+      audio.unlock({ bells: [endBell] });
       audio.playBellStrikes(endBell, endBellStrikes, bellVolume);
       setIsDimmed(false);
 

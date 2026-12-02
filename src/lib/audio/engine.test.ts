@@ -169,16 +169,23 @@ function makeDurationBuffer(durationSec: number): ArrayBuffer {
 
 describe("MeditationAudioEngine Web Audio breath buffers & iOS resilience", () => {
   const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
   const originalAudio = globalThis.Audio;
   const originalNavigator = globalThis.navigator;
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     if (originalWindow === undefined) {
       delete (globalThis as { window?: Window }).window;
     } else {
       globalThis.window = originalWindow;
+    }
+    if (originalDocument === undefined) {
+      delete (globalThis as { document?: Document }).document;
+    } else {
+      globalThis.document = originalDocument;
     }
     if (originalAudio === undefined) {
       delete (globalThis as { Audio?: typeof Audio }).Audio;
@@ -495,5 +502,309 @@ describe("MeditationAudioEngine Web Audio breath buffers & iOS resilience", () =
     expect(secondBellSource?.stop).toHaveBeenCalledTimes(1);
 
     engine.dispose();
+  });
+
+  it("recycles an idle AudioContext after completing a session and switching apps, re-arming iOS audio without extra fetches", async () => {
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<() => void>>();
+    const fakeDocument = {
+      visibilityState: "visible",
+      addEventListener: vi.fn((event: string, fn: () => void) => {
+        if (!docListeners.has(event)) docListeners.set(event, new Set());
+        docListeners.get(event)?.add(fn);
+      }),
+      removeEventListener: vi.fn((event: string, fn: () => void) => {
+        docListeners.get(event)?.delete(fn);
+      }),
+    };
+    (globalThis as unknown as { document: typeof fakeDocument }).document =
+      fakeDocument;
+
+    const audioSessionHistory: string[] = [];
+    let sessionType = "ambient";
+    const audioSession = {
+      get type() {
+        return sessionType;
+      },
+      set type(next: string) {
+        sessionType = next;
+        audioSessionHistory.push(next);
+      },
+    };
+    Object.defineProperty(globalThis, "navigator", {
+      value: { audioSession },
+      configurable: true,
+      writable: true,
+    });
+
+    const contexts = [
+      createFakeAudioContext("running"),
+      createFakeAudioContext("running"),
+    ];
+    let ctxIdx = 0;
+    const AudioContextMock = vi.fn(function () {
+      return contexts[ctxIdx++]!.ctx;
+    });
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      AudioContext: AudioContextMock,
+      addEventListener: vi.fn((event: string, fn: () => void) => {
+        if (!winListeners.has(event)) winListeners.set(event, new Set());
+        winListeners.get(event)?.add(fn);
+      }),
+      removeEventListener: vi.fn((event: string, fn: () => void) => {
+        winListeners.get(event)?.delete(fn);
+      }),
+    };
+
+    const audioInstances: Array<{ play: ReturnType<typeof vi.fn>; currentTime: number }> = [];
+    class FakeAudio {
+      src: string;
+      preload = "";
+      volume = 1;
+      currentTime = 0;
+      setAttribute = vi.fn();
+      play = vi.fn(() => Promise.resolve());
+      pause = vi.fn();
+      constructor(src: string) {
+        this.src = src;
+        audioInstances.push(this);
+      }
+    }
+    globalThis.Audio = FakeAudio as unknown as typeof Audio;
+
+    const fetchSpy = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(makeDurationBuffer(10.0)),
+      } as Response)
+    );
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const engine = new MeditationAudioEngine();
+
+    // Session 1: unlock, play start bell + ambient, then complete (stopAmbient)
+    engine.unlock({
+      bells: ["singing-bowl", "deep-gong"],
+      ambientSound: "gentle-rain",
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    engine.playBellSound("singing-bowl", 0.85);
+    engine.startAmbient("gentle-rain", 0.4, 0.5);
+    expect(contexts[0]!.createdSources).toHaveLength(2);
+    expect(audioInstances).toHaveLength(1);
+    expect(audioInstances[0]!.play).toHaveBeenCalledTimes(1);
+
+    // Timer completes -> ambient stops, engine becomes idle
+    engine.stopAmbient(0.1);
+    const fetchesAfterSession1 = fetchSpy.mock.calls.length;
+
+    // User switches to another app/window and returns (iOS Safari/PWA)
+    fakeDocument.visibilityState = "hidden";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+
+    fakeDocument.visibilityState = "visible";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+
+    // Session 2: user taps Repeat / Begin Session
+    engine.unlock({
+      bells: ["singing-bowl", "deep-gong"],
+      ambientSound: "gentle-rain",
+    });
+    engine.playBellSound("singing-bowl", 0.85);
+    engine.startAmbient("gentle-rain", 0.4, 0.5);
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Old AudioContext closed & fresh AudioContext created synchronously in unlock()
+    expect(AudioContextMock).toHaveBeenCalledTimes(2);
+    expect(contexts[0]!.ctx.close).toHaveBeenCalledTimes(1);
+
+    // Re-armed iOS audioSession ("auto" -> "playback" cycle) and reused silent WAV element
+    expect(audioSession.type).toBe("playback");
+    expect(audioSessionHistory).toContain("auto");
+    expect(audioInstances).toHaveLength(1);
+    expect(audioInstances[0]!.play).toHaveBeenCalledTimes(2);
+
+    // Zero extra network fetches (decoded straight from in-RAM rawAudioBytes)
+    expect(fetchSpy.mock.calls.length).toBe(fetchesAfterSession1);
+
+    // Both start bell and ambient sound started cleanly on the fresh AudioContext
+    expect(contexts[1]!.createdSources).toHaveLength(2);
+    expect(contexts[1]!.createdSources[0]?.start).toHaveBeenCalled();
+    expect(contexts[1]!.createdSources[1]?.loop).toBe(true);
+    expect(contexts[1]!.createdSources[1]?.start).toHaveBeenCalled();
+
+    engine.dispose();
+  });
+
+  it("recreates a closed or interrupted AudioContext cleanly on unlock and ensureContext", async () => {
+    const contexts = [
+      createFakeAudioContext("running"),
+      createFakeAudioContext("running"),
+      createFakeAudioContext("running"),
+    ];
+    let idx = 0;
+    const AudioContextMock = vi.fn(function () {
+      return contexts[idx++]!.ctx;
+    });
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      AudioContext: AudioContextMock,
+    };
+
+    const fetchSpy = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(makeDurationBuffer(6.0)),
+      } as Response)
+    );
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const engine = new MeditationAudioEngine();
+    engine.unlock({ bells: ["singing-bowl"] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(AudioContextMock).toHaveBeenCalledTimes(1);
+
+    // Browser closes context -> ensureContext() inside playBellSound() must recreate it
+    contexts[0]!.ctx.state = "closed";
+    engine.playBellSound("singing-bowl", 0.85);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(AudioContextMock).toHaveBeenCalledTimes(2);
+    expect(contexts[1]!.createdSources).toHaveLength(1);
+
+    // iOS puts context into "interrupted" -> unlock() must synchronously recycle it
+    contexts[1]!.ctx.state = "interrupted";
+    engine.unlock({ bells: ["singing-bowl"] });
+    engine.playBellSound("singing-bowl", 0.85);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(AudioContextMock).toHaveBeenCalledTimes(3);
+    expect(contexts[1]!.ctx.close).toHaveBeenCalledTimes(1);
+    expect(contexts[2]!.createdSources).toHaveLength(1);
+
+    engine.dispose();
+  });
+
+  it("awaits async AudioContext.resume() before starting cached bell or ambient nodes and honors cancellation", async () => {
+    let resolveResume!: () => void;
+    const { ctx, createdSources } = createFakeAudioContext("suspended");
+    ctx.resume = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveResume = () => {
+            ctx.state = "running";
+            ctx.currentTime = 25;
+            resolve();
+          };
+        })
+    );
+
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      AudioContext: vi.fn(function () {
+        return ctx;
+      }),
+    };
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(makeDurationBuffer(8.0)),
+      } as Response)
+    ) as typeof fetch;
+
+    const engine = new MeditationAudioEngine();
+
+    // Prime while running first so bell buffer is cached in RAM
+    ctx.state = "running";
+    engine.unlock({ bells: ["singing-bowl"] });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Now suspend context and trigger cached bell + synthesized noise ambient
+    ctx.state = "suspended";
+    engine.playBellSound("singing-bowl", 0.85);
+    engine.startAmbient("brown-noise", 0.4, 0.5);
+
+    // Neither node may be started before resume() resolves!
+    expect(createdSources).toHaveLength(0);
+
+    // Cancel ambient before resume resolves -> bell should play, cancelled ambient must not
+    engine.stopAmbient(0.2);
+
+    resolveResume();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(createdSources).toHaveLength(1);
+    expect(createdSources[0]?.start).toHaveBeenCalledWith(25);
+
+    engine.dispose();
+  });
+
+  it("detects a frozen-clock AudioContext on foreground return mid-session and recovers on the next user gesture", async () => {
+    vi.useFakeTimers();
+
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<() => void>>();
+    const fakeDocument = {
+      visibilityState: "visible",
+      addEventListener: vi.fn((event: string, fn: () => void) => {
+        if (!docListeners.has(event)) docListeners.set(event, new Set());
+        docListeners.get(event)?.add(fn);
+      }),
+      removeEventListener: vi.fn((event: string, fn: () => void) => {
+        docListeners.get(event)?.delete(fn);
+      }),
+    };
+    (globalThis as unknown as { document: typeof fakeDocument }).document =
+      fakeDocument;
+
+    const contexts = [
+      createFakeAudioContext("running"),
+      createFakeAudioContext("running"),
+    ];
+    let idx = 0;
+    const AudioContextMock = vi.fn(function () {
+      return contexts[idx++]!.ctx;
+    });
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      AudioContext: AudioContextMock,
+      addEventListener: vi.fn((event: string, fn: () => void) => {
+        if (!winListeners.has(event)) winListeners.set(event, new Set());
+        winListeners.get(event)?.add(fn);
+      }),
+      removeEventListener: vi.fn((event: string, fn: () => void) => {
+        winListeners.get(event)?.delete(fn);
+      }),
+    };
+
+    const engine = new MeditationAudioEngine();
+    engine.startAmbient("brown-noise", 0.5, 0.4);
+    expect(contexts[0]!.createdSources).toHaveLength(1);
+
+    // User switches away and back mid-session while ctx reports "running" but clock is frozen
+    fakeDocument.visibilityState = "hidden";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+
+    fakeDocument.visibilityState = "visible";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+
+    // Advance past liveness probe (~180ms) with currentTime unchanged (frozen)
+    vi.advanceTimersByTime(220);
+
+    // One-shot gesture recovery should now be armed
+    expect(winListeners.get("pointerdown")?.size).toBe(1);
+
+    // Simulate user tapping anywhere on screen -> recycles stalled context & restarts brown-noise
+    for (const fn of [...(winListeners.get("pointerdown") ?? [])]) fn();
+
+    expect(AudioContextMock).toHaveBeenCalledTimes(2);
+    expect(contexts[0]!.ctx.close).toHaveBeenCalledTimes(1);
+    expect(contexts[1]!.createdSources).toHaveLength(1);
+    expect(contexts[1]!.createdSources[0]?.loop).toBe(true);
+    expect(winListeners.get("pointerdown")?.size ?? 0).toBe(0);
+
+    // Verify dispose unregisters all document and window lifecycle listeners
+    engine.dispose();
+    expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
+    expect(winListeners.get("pagehide")?.size ?? 0).toBe(0);
+    expect(winListeners.get("pageshow")?.size ?? 0).toBe(0);
   });
 });
