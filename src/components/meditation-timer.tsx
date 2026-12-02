@@ -13,6 +13,7 @@ import {
   Check,
   ChevronRight,
   EyeOff,
+  Home,
   Infinity as InfinityIcon,
   Loader2,
   Minus,
@@ -209,7 +210,6 @@ export function MeditationTimer({
     durationMinutes * 60 * 1000
   );
   const [openElapsedMs, setOpenElapsedMs] = useState<number>(0);
-  const [completedOpenSec, setCompletedOpenSec] = useState<number | null>(null);
 
   const endTimeRef = useRef<number | null>(null);
   const openSegmentStartRef = useRef<number | null>(null);
@@ -522,7 +522,6 @@ export function MeditationTimer({
     setIsAmbientMuted(false);
     setSavedSessionId(null);
     setSavedSessionPending(false);
-    setCompletedOpenSec(null);
     setNoteInput("");
     setNoteSaved(false);
     setEarlyStopElapsedSec(null);
@@ -644,7 +643,6 @@ export function MeditationTimer({
     setIsAmbientMuted(false);
     setIsDimmed(false);
     setEarlyStopElapsedSec(null);
-    setCompletedOpenSec(null);
     setSavedSessionId(null);
     setSavedSessionPending(false);
     setNoteInput("");
@@ -704,7 +702,6 @@ export function MeditationTimer({
         return;
       }
 
-      setCompletedOpenSec(elapsedSec);
       setPhase("completed");
       return;
     }
@@ -1616,15 +1613,8 @@ export function MeditationTimer({
                   <h1 className="text-2xl font-semibold tracking-tight text-[var(--foreground)]">
                     {m.timer.sessionComplete}
                   </h1>
-                  <p className="mt-1.5 text-sm text-[var(--foreground-muted)]">
-                    {m.timer.mindfulStillness(
-                      completedOpenSec !== null
-                        ? formatSessionDuration(completedOpenSec)
-                        : formatDurationLabel(durationMinutes)
-                    )}
-                  </p>
                   {savedSessionId && (
-                    <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                    <p className="mt-2 inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                       <Check className="h-3 w-3" />
                       {savedSessionPending
                         ? m.timer.savedOffline
@@ -1671,18 +1661,19 @@ export function MeditationTimer({
               <div className="grid w-full grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={resetToIdle}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-black/8 bg-[var(--surface)] text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/10"
+                  onClick={handleStart}
+                  className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-black/8 bg-[var(--surface)] px-3 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/10"
                 >
-                  {m.timer.configure}
+                  <RotateCcw className="h-4 w-4 shrink-0" />
+                  {m.timer.repeat}
                 </button>
                 <button
                   type="button"
-                  onClick={handleStart}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                  onClick={resetToIdle}
+                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  {m.timer.repeat}
+                  <Home className="h-4 w-4 shrink-0" />
+                  {m.timer.backToHome}
                 </button>
               </div>
             </div>

@@ -3,6 +3,7 @@ import { useFocusEffect } from "expo-router";
 import {
   BookmarkPlus,
   EyeOff,
+  Home,
   Pause,
   Play,
   SlidersHorizontal,
@@ -777,7 +778,8 @@ export default function TimerTabScreen() {
                 }}
                 style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
               >
-                <Text style={styles.primaryBtnText}>{m.timer.repeat}</Text>
+                <Home size={18} color="#ffffff" />
+                <Text style={styles.primaryBtnText}>{m.timer.backToHome}</Text>
               </Pressable>
             ) : (
               <View style={styles.activeActions}>

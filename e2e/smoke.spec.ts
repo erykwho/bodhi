@@ -926,4 +926,53 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("timer completion omits mindful stillness copy and promotes Back to home as primary action", async ({
+    page,
+  }) => {
+    const errors = trackRuntimeErrors(page);
+
+    await page.clock.install();
+    await page.goto("/");
+
+    // Set duration to 1 minute and start session
+    await page
+      .getByRole("button", { name: "Editar duração em minutos" })
+      .first()
+      .click();
+    const durationInput = page.getByRole("textbox", {
+      name: "Duração em minutos",
+    });
+    await durationInput.fill("1");
+    await durationInput.press("Enter");
+    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
+
+    // Advance past the default 5s warm-up into active meditation, then past 1 minute
+    await page.clock.fastForward(6_000);
+    await expect(page.getByText("Meditando")).toBeVisible();
+    await page.clock.fastForward(61_000);
+
+    await expect(
+      page.getByRole("heading", { name: "Sessão Concluída" })
+    ).toBeVisible();
+    await expect(page.getByText(/presença e calma/i)).toHaveCount(0);
+
+    const backHomeButton = page.getByRole("button", {
+      name: "Voltar ao início",
+    });
+    const repeatButton = page.getByRole("button", { name: "Repetir" });
+    await expect(backHomeButton).toBeVisible();
+    await expect(repeatButton).toBeVisible();
+    await expect(backHomeButton).toHaveClass(/bg-\[var\(--accent\)\]/);
+    await expect(repeatButton).not.toHaveClass(/bg-\[var\(--accent\)\]/);
+
+    // Back to home returns to the idle timer screen
+    await backHomeButton.click();
+    await expect(
+      page.getByRole("button", { name: "Iniciar Sessão" })
+    ).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

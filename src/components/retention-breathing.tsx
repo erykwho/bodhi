@@ -13,6 +13,7 @@ import {
   Check,
   ChevronRight,
   EyeOff,
+  Home,
   Loader2,
   Minus,
   Pause,
@@ -1605,18 +1606,23 @@ export function RetentionBreathing({
             <div className="grid w-full grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={resetToIdle}
-                className="flex h-11 items-center justify-center gap-2 rounded-2xl border border-black/8 bg-[var(--surface)] text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/10"
+                onClick={handleStart}
+                className="flex h-11 items-center justify-center gap-2 rounded-2xl border border-black/8 bg-[var(--surface)] px-3 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/10"
               >
-                {m.timer.configure}
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                {m.timer.repeat}
               </button>
               <button
                 type="button"
-                onClick={handleStart}
-                className="flex h-11 items-center justify-center gap-2 rounded-2xl border border-black/8 bg-[var(--surface)] text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/10"
+                onClick={resetToIdle}
+                className={`flex h-11 items-center justify-center gap-2 rounded-2xl px-3 text-sm transition-colors ${
+                  onContinueToMeditation
+                    ? "border border-black/8 bg-[var(--surface)] font-medium text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
+                    : "bg-[var(--accent)] font-semibold text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                }`}
               >
-                <RotateCcw className="h-4 w-4" />
-                {m.timer.repeat}
+                <Home className="h-4 w-4 shrink-0" />
+                {m.timer.backToHome}
               </button>
             </div>
 
