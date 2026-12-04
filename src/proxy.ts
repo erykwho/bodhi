@@ -64,6 +64,6 @@ export const proxy = auth(async (req) => {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons/|audio/).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons/|audio/|_bodhi_offline_audio/|api/health|privacy|support).*)",
   ],
 };

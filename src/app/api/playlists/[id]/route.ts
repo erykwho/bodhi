@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   MAX_PLAYLIST_DESCRIPTION_LENGTH,
@@ -38,13 +38,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = updatePlaylistSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid payload" },
         { status: 400 }
       );
@@ -52,9 +52,10 @@ export async function PATCH(
 
     const existing = await prisma.trackPlaylist.findFirst({
       where: { id, userId: user.id },
+      select: { id: true },
     });
     if (!existing) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
+      return privateJson({ error: "Playlist not found" }, { status: 404 });
     }
 
     const nextName =
@@ -62,7 +63,7 @@ export async function PATCH(
         ? normalizePlaylistName(parsed.data.name)
         : undefined;
     if (nextName !== undefined && !nextName) {
-      return NextResponse.json(
+      return privateJson(
         { error: "Playlist name cannot be empty" },
         { status: 400 }
       );
@@ -79,12 +80,12 @@ export async function PATCH(
       include: PLAYLIST_INCLUDE_ITEMS,
     });
 
-    return NextResponse.json({ playlist: serializePlaylist(updated) });
+    return privateJson({ playlist: serializePlaylist(updated) });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/:id] PATCH error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to update playlist" },
       { status: 500 }
     );
@@ -96,26 +97,22 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
 
-    const existing = await prisma.trackPlaylist.findFirst({
+    const deleted = await prisma.trackPlaylist.deleteMany({
       where: { id, userId: user.id },
     });
-    if (!existing) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
+    if (deleted.count === 0) {
+      return privateJson({ error: "Playlist not found" }, { status: 404 });
     }
 
-    await prisma.trackPlaylist.delete({
-      where: { id: existing.id },
-    });
-
-    return NextResponse.json({ deleted: true });
+    return privateJson({ deleted: true });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/:id] DELETE error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to delete playlist" },
       { status: 500 }
     );

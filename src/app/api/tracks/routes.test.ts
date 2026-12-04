@@ -13,14 +13,17 @@ const { requireUserMock, prismaMock, resolveTrackMetadataMock } = vi.hoisted(
         upsert: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
+        deleteMany: vi.fn(),
       },
       $transaction: vi.fn(),
+      $executeRaw: vi.fn(),
     },
   })
 );
 
 vi.mock("@/lib/auth", () => ({
   requireUser: requireUserMock,
+  requireUserId: requireUserMock,
   authErrorResponse: (err: unknown) => {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -286,12 +289,13 @@ describe("API /api/tracks/**", () => {
       expect(res.status).toBe(404);
       expect(prismaMock.favoriteTrack.findFirst).toHaveBeenCalledWith({
         where: { id: "other-user-track", userId: USER_A.id },
+        select: { id: true, isFavorite: true },
       });
       expect(prismaMock.favoriteTrack.update).not.toHaveBeenCalled();
     });
 
     it("returns 404 on DELETE when track belongs to another user", async () => {
-      prismaMock.favoriteTrack.findFirst.mockResolvedValue(null);
+      prismaMock.favoriteTrack.deleteMany.mockResolvedValue({ count: 0 });
 
       const res = await DELETE(
         new Request("http://localhost/api/tracks/other-user-track", {
@@ -301,10 +305,10 @@ describe("API /api/tracks/**", () => {
       );
 
       expect(res.status).toBe(404);
-      expect(prismaMock.favoriteTrack.findFirst).toHaveBeenCalledWith({
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(prismaMock.favoriteTrack.deleteMany).toHaveBeenCalledWith({
         where: { id: "other-user-track", userId: USER_A.id },
       });
-      expect(prismaMock.favoriteTrack.delete).not.toHaveBeenCalled();
     });
   });
 
@@ -320,13 +324,12 @@ describe("API /api/tracks/**", () => {
 
     it("ignores foreign track IDs and preserves favorite vs non-favorite group separation", async () => {
       prismaMock.favoriteTrack.findMany.mockResolvedValue([
-        { id: "f1", isFavorite: true },
-        { id: "f2", isFavorite: true },
-        { id: "t1", isFavorite: false },
-        { id: "t2", isFavorite: false },
+        { id: "f1", isFavorite: true, position: 0 },
+        { id: "f2", isFavorite: true, position: 1 },
+        { id: "t1", isFavorite: false, position: 0 },
+        { id: "t2", isFavorite: false, position: 1 },
       ]);
-      prismaMock.favoriteTrack.update.mockImplementation((args) => args);
-      prismaMock.$transaction.mockResolvedValue([]);
+      prismaMock.$executeRaw.mockResolvedValue(4);
 
       const res = await REORDER_PATCH(
         jsonRequest("http://localhost/api/tracks/reorder", "PATCH", {
@@ -335,17 +338,19 @@ describe("API /api/tracks/**", () => {
       );
 
       expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
       const data = (await res.json()) as { orderedIds: string[] };
       expect(data.orderedIds).toEqual(["f2", "f1", "t2", "t1"]);
       expect(prismaMock.favoriteTrack.findMany).toHaveBeenCalledWith({
         where: { userId: USER_A.id },
-        select: { id: true, isFavorite: true },
+        select: { id: true, isFavorite: true, position: true },
         orderBy: [
           { isFavorite: "desc" },
           { position: "asc" },
           { createdAt: "desc" },
         ],
       });
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -406,6 +411,7 @@ describe("API /api/tracks/**", () => {
       expect(res.status).toBe(404);
       expect(prismaMock.favoriteTrack.findFirst).toHaveBeenCalledWith({
         where: { id: "foreign", userId: USER_A.id },
+        select: { id: true, provider: true, url: true, externalId: true },
       });
     });
 
@@ -421,6 +427,29 @@ describe("API /api/tracks/**", () => {
         { params: Promise.resolve({ id: "t-yt" }) }
       );
       expect(res.status).toBe(400);
+    });
+
+    it("blocks SSRF redirects to private/metadata hosts at each hop", async () => {
+      prismaMock.favoriteTrack.findFirst.mockResolvedValueOnce({
+        id: "t-ssrf",
+        provider: "DIRECT_AUDIO",
+        externalId: "cdn.example.com/meditation.mp3",
+        url: "https://cdn.example.com/meditation.mp3",
+      });
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "http://169.254.169.254/latest/meta-data" },
+        })
+      );
+
+      const res = await AUDIO_GET(
+        new Request("http://localhost/api/tracks/t-ssrf/audio"),
+        { params: Promise.resolve({ id: "t-ssrf" }) }
+      );
+      expect(res.status).toBe(400);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      fetchSpy.mockRestore();
     });
 
     it("streams audio bytes with private no-store cache headers for valid DIRECT_AUDIO tracks", async () => {
@@ -481,7 +510,7 @@ describe("API /api/tracks/**", () => {
       expect(fetchSpy).toHaveBeenCalledWith(
         `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`,
         expect.objectContaining({
-          redirect: "follow",
+          redirect: "manual",
           headers: expect.objectContaining({ Range: "bytes=0-1" }),
         })
       );

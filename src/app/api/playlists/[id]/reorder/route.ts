@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { MAX_TRACKS_PER_PLAYLIST } from "@/lib/tracks/playlists";
 import {
@@ -21,13 +22,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = reorderPlaylistSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid track order" },
         { status: 400 }
       );
@@ -37,13 +38,13 @@ export async function PATCH(
       where: { id, userId: user.id },
       include: {
         items: {
-          select: { id: true, trackId: true },
+          select: { id: true, trackId: true, position: true },
           orderBy: [{ position: "asc" }, { addedAt: "asc" }],
         },
       },
     });
     if (!playlist) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
+      return privateJson({ error: "Playlist not found" }, { status: 404 });
     }
 
     const existingTrackIds = playlist.items.map((item) => item.trackId);
@@ -51,40 +52,49 @@ export async function PATCH(
       parsed.data.orderedTrackIds,
       existingTrackIds
     );
-    const itemIdByTrackId = new Map(
-      playlist.items.map((item) => [item.trackId, item.id])
+    const itemByTrackId = new Map(
+      playlist.items.map((item) => [item.trackId, item])
     );
 
-    if (mergedTrackIds.length > 0) {
-      await prisma.$transaction([
-        ...mergedTrackIds.map((trackId, index) =>
-          prisma.playlistTrack.update({
-            where: { id: itemIdByTrackId.get(trackId)! },
-            data: { position: index },
-          })
-        ),
-        prisma.trackPlaylist.update({
-          where: { id: playlist.id },
-          data: { updatedAt: new Date() },
-        }),
-      ]);
+    const changedRows: Array<{ id: string; position: number }> = [];
+    mergedTrackIds.forEach((trackId, index) => {
+      const item = itemByTrackId.get(trackId);
+      if (item && item.position !== index) {
+        changedRows.push({ id: item.id, position: index });
+      }
+    });
+
+    if (changedRows.length === 1) {
+      await prisma.playlistTrack.update({
+        where: { id: changedRows[0].id },
+        data: { position: changedRows[0].position },
+      });
+    } else if (changedRows.length > 1) {
+      const values = Prisma.join(
+        changedRows.map(
+          (row) => Prisma.sql`(${row.id}::text, ${row.position}::integer)`
+        )
+      );
+      await prisma.$executeRaw`
+        UPDATE "PlaylistTrack" AS pt
+        SET "position" = v."position"
+        FROM (VALUES ${values}) AS v("id", "position")
+        WHERE pt."id" = v."id" AND pt."playlistId" = ${playlist.id}
+      `;
     }
 
-    const refreshed = await prisma.trackPlaylist.findFirst({
-      where: { id: playlist.id, userId: user.id },
+    const refreshed = await prisma.trackPlaylist.update({
+      where: { id: playlist.id },
+      data: { updatedAt: new Date() },
       include: PLAYLIST_INCLUDE_ITEMS,
     });
 
-    if (!refreshed) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({ playlist: serializePlaylist(refreshed) });
+    return privateJson({ playlist: serializePlaylist(refreshed) });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/:id/reorder] PATCH error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save playlist order" },
       { status: 500 }
     );

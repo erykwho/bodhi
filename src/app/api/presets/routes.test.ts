@@ -10,12 +10,14 @@ const { requireUserMock, prismaMock } = vi.hoisted(() => ({
       count: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
+      deleteMany: vi.fn(),
     },
   },
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireUser: requireUserMock,
+  requireUserId: requireUserMock,
   authErrorResponse: (err: unknown) => {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -145,7 +147,7 @@ describe("API /api/presets/**", () => {
 
   describe("DELETE /api/presets/[id] (IDOR protection)", () => {
     it("returns 404 when preset belongs to another user", async () => {
-      prismaMock.timerPreset.findFirst.mockResolvedValue(null);
+      prismaMock.timerPreset.deleteMany.mockResolvedValue({ count: 0 });
 
       const res = await DELETE(
         new Request("http://localhost/api/presets/foreign-preset", {
@@ -155,10 +157,10 @@ describe("API /api/presets/**", () => {
       );
 
       expect(res.status).toBe(404);
-      expect(prismaMock.timerPreset.findFirst).toHaveBeenCalledWith({
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(prismaMock.timerPreset.deleteMany).toHaveBeenCalledWith({
         where: { id: "foreign-preset", userId: USER_A.id },
       });
-      expect(prismaMock.timerPreset.delete).not.toHaveBeenCalled();
     });
   });
 });

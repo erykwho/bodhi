@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { mergeGroupedTrackOrder } from "@/lib/tracks/reorder";
 
@@ -13,12 +14,12 @@ const reorderTracksSchema = z.object({
 
 export async function PATCH(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = reorderTracksSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid track order" },
         { status: 400 }
       );
@@ -26,7 +27,7 @@ export async function PATCH(request: Request) {
 
     const existing = await prisma.favoriteTrack.findMany({
       where: { userId: user.id },
-      select: { id: true, isFavorite: true },
+      select: { id: true, isFavorite: true, position: true },
       orderBy: [
         { isFavorite: "desc" },
         { position: "asc" },
@@ -34,32 +35,50 @@ export async function PATCH(request: Request) {
       ],
     });
 
+    const currentPositionById = new Map(
+      existing.map((track) => [track.id, track.position])
+    );
+
     const { favoriteIds, otherIds, orderedIds: finalIds } =
       mergeGroupedTrackOrder(parsed.data.orderedIds, existing);
 
-    if (finalIds.length > 0) {
-      await prisma.$transaction([
-        ...favoriteIds.map((id, index) =>
-          prisma.favoriteTrack.update({
-            where: { id },
-            data: { position: index },
-          })
-        ),
-        ...otherIds.map((id, index) =>
-          prisma.favoriteTrack.update({
-            where: { id },
-            data: { position: index },
-          })
-        ),
-      ]);
+    const changedRows: Array<{ id: string; position: number }> = [];
+    favoriteIds.forEach((id, index) => {
+      if (currentPositionById.get(id) !== index) {
+        changedRows.push({ id, position: index });
+      }
+    });
+    otherIds.forEach((id, index) => {
+      if (currentPositionById.get(id) !== index) {
+        changedRows.push({ id, position: index });
+      }
+    });
+
+    if (changedRows.length === 1) {
+      await prisma.favoriteTrack.update({
+        where: { id: changedRows[0].id },
+        data: { position: changedRows[0].position },
+      });
+    } else if (changedRows.length > 1) {
+      const values = Prisma.join(
+        changedRows.map(
+          (row) => Prisma.sql`(${row.id}::text, ${row.position}::integer)`
+        )
+      );
+      await prisma.$executeRaw`
+        UPDATE "FavoriteTrack" AS ft
+        SET "position" = v."position", "updatedAt" = NOW()
+        FROM (VALUES ${values}) AS v("id", "position")
+        WHERE ft."id" = v."id" AND ft."userId" = ${user.id}
+      `;
     }
 
-    return NextResponse.json({ orderedIds: finalIds });
+    return privateJson({ orderedIds: finalIds });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/tracks/reorder] PATCH error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save track order" },
       { status: 500 }
     );

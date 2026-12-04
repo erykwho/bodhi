@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 const createSessionSchema = z.object({
@@ -67,21 +67,21 @@ function serializeSession(session: {
 
 export async function GET() {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const sessions = await prisma.meditationSession.findMany({
       where: { userId: user.id },
       orderBy: { endedAt: "desc" },
       take: 200,
     });
 
-    return NextResponse.json({
+    return privateJson({
       sessions: sessions.map(serializeSession),
     });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions] GET error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load meditation history" },
       { status: 500 }
     );
@@ -90,12 +90,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = createSessionSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid session payload" },
         { status: 400 }
       );
@@ -140,7 +140,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json(
+    return privateJson(
       { session: serializeSession(created) },
       { status: 201 }
     );
@@ -148,7 +148,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save meditation session" },
       { status: 500 }
     );

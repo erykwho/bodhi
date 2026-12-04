@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 const updateSessionSchema = z.object({
@@ -12,13 +12,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = updateSessionSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid note" },
         { status: 400 }
       );
@@ -26,10 +26,11 @@ export async function PATCH(
 
     const existing = await prisma.meditationSession.findFirst({
       where: { id, userId: user.id },
+      select: { id: true },
     });
 
     if (!existing) {
-      return NextResponse.json(
+      return privateJson(
         { error: "Session not found" },
         { status: 404 }
       );
@@ -40,7 +41,7 @@ export async function PATCH(
       data: { note: parsed.data.note?.trim() || null },
     });
 
-    return NextResponse.json({
+    return privateJson({
       session: {
         id: updated.id,
         mode: updated.mode,
@@ -60,7 +61,7 @@ export async function PATCH(
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions/:id] PATCH error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to update session note" },
       { status: 500 }
     );
@@ -72,30 +73,26 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
 
-    const existing = await prisma.meditationSession.findFirst({
+    const deleted = await prisma.meditationSession.deleteMany({
       where: { id, userId: user.id },
     });
 
-    if (!existing) {
-      return NextResponse.json(
+    if (deleted.count === 0) {
+      return privateJson(
         { error: "Session not found" },
         { status: 404 }
       );
     }
 
-    await prisma.meditationSession.delete({
-      where: { id: existing.id },
-    });
-
-    return NextResponse.json({ deleted: true });
+    return privateJson({ deleted: true });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions/:id] DELETE error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to delete session" },
       { status: 500 }
     );

@@ -493,6 +493,7 @@ async function resolveYouTubePlaylist(
       `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}&hl=en`,
       {
         signal: AbortSignal.timeout(7000),
+        next: { revalidate: 300 },
         headers: {
           "User-Agent": BROWSER_USER_AGENT,
           "Accept-Language": "en-US,en;q=0.9",
@@ -704,7 +705,17 @@ export function extractSoundCloudHydrationPlaylist(
   };
 }
 
+const SOUNDCLOUD_CLIENT_ID_TTL_MS = 60 * 60 * 1000; // 1 hour
+let cachedSoundCloudClientId: { value: string; expiresAt: number } | null = null;
+
 async function discoverSoundCloudClientId(html: string): Promise<string | null> {
+  if (
+    cachedSoundCloudClientId &&
+    cachedSoundCloudClientId.expiresAt > Date.now()
+  ) {
+    return cachedSoundCloudClientId.value;
+  }
+
   const scriptUrls = Array.from(
     html.matchAll(
       /<script[^>]+src="(https:\/\/a-v2\.sndcdn\.com\/assets\/[^"]+\.js)"/gi
@@ -714,21 +725,33 @@ async function discoverSoundCloudClientId(html: string): Promise<string | null> 
     .slice(-4)
     .reverse();
 
-  for (const scriptUrl of scriptUrls) {
-    try {
-      const res = await fetch(scriptUrl, {
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!res.ok) continue;
-      const text = await res.text();
-      const match = text.match(SOUNDCLOUD_CLIENT_ID_REGEX);
-      if (match?.[1]) return match[1];
-    } catch {
-      // Try next asset bundle
-    }
-  }
+  if (scriptUrls.length === 0) return null;
 
-  return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+
+  try {
+    const clientId = await Promise.any(
+      scriptUrls.map(async (scriptUrl) => {
+        const res = await fetch(scriptUrl, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        const match = text.match(SOUNDCLOUD_CLIENT_ID_REGEX);
+        if (!match?.[1]) throw new Error("No client_id in bundle");
+        return match[1];
+      })
+    );
+    controller.abort();
+    cachedSoundCloudClientId = {
+      value: clientId,
+      expiresAt: Date.now() + SOUNDCLOUD_CLIENT_ID_TTL_MS,
+    };
+    return clientId;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function resolveSoundCloudPlaylist(
@@ -739,6 +762,7 @@ async function resolveSoundCloudPlaylist(
   try {
     const pageRes = await fetch(canonicalUrl, {
       signal: AbortSignal.timeout(7000),
+      next: { revalidate: 300 },
       headers: {
         "User-Agent": BROWSER_USER_AGENT,
         "Accept-Language": "en-US,en;q=0.9",
@@ -765,7 +789,9 @@ async function resolveSoundCloudPlaylist(
             `https://api-v2.soundcloud.com/tracks?ids=${encodeURIComponent(idsParam)}&client_id=${encodeURIComponent(clientId)}`,
             { signal: AbortSignal.timeout(5000) }
           );
-          if (apiRes.ok) {
+          if (apiRes.status === 401 || apiRes.status === 403) {
+            cachedSoundCloudClientId = null;
+          } else if (apiRes.ok) {
             const hydratedList = (await apiRes.json()) as SoundCloudTrackObject[];
             const byId = new Map<number, ResolvedExternalPlaylistTrack>();
             for (const item of hydratedList) {

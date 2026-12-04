@@ -10,6 +10,7 @@ const { requireUserMock, prismaMock } = vi.hoisted(() => ({
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      deleteMany: vi.fn(),
     },
     favoriteTrack: {
       findFirst: vi.fn(),
@@ -19,6 +20,7 @@ const { requireUserMock, prismaMock } = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireUser: requireUserMock,
+  requireUserId: requireUserMock,
   authErrorResponse: (err: unknown) => {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -233,12 +235,13 @@ describe("API /api/sessions/**", () => {
       expect(res.status).toBe(404);
       expect(prismaMock.meditationSession.findFirst).toHaveBeenCalledWith({
         where: { id: "other-s", userId: USER_A.id },
+        select: { id: true },
       });
       expect(prismaMock.meditationSession.update).not.toHaveBeenCalled();
     });
 
     it("returns 404 on DELETE when session belongs to another user", async () => {
-      prismaMock.meditationSession.findFirst.mockResolvedValue(null);
+      prismaMock.meditationSession.deleteMany.mockResolvedValue({ count: 0 });
 
       const res = await DELETE(
         new Request("http://localhost/api/sessions/other-s", {
@@ -248,10 +251,22 @@ describe("API /api/sessions/**", () => {
       );
 
       expect(res.status).toBe(404);
-      expect(prismaMock.meditationSession.findFirst).toHaveBeenCalledWith({
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(prismaMock.meditationSession.deleteMany).toHaveBeenCalledWith({
         where: { id: "other-s", userId: USER_A.id },
       });
-      expect(prismaMock.meditationSession.delete).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 on malformed JSON body instead of 500", async () => {
+      const res = await POST(
+        new Request("http://localhost/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{not-json",
+        })
+      );
+      expect(res.status).toBe(400);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     });
   });
 });

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   buildGoogleDriveDownloadUrl,
@@ -7,7 +8,10 @@ import {
 } from "@/lib/tracks/providers";
 
 const MAX_OFFLINE_AUDIO_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
+const MAX_AUDIO_REDIRECT_HOPS = 5;
+const UPSTREAM_FETCH_TIMEOUT_MS = 15_000;
 const VALID_RANGE_HEADER_REGEX = /^bytes=(\d+-\d*|-\d+)$/;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
@@ -105,19 +109,20 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
 
     const track = await prisma.favoriteTrack.findFirst({
       where: { id, userId: user.id },
+      select: { id: true, provider: true, url: true, externalId: true },
     });
 
     if (!track) {
-      return NextResponse.json({ error: "Track not found." }, { status: 404 });
+      return privateJson({ error: "Track not found." }, { status: 404 });
     }
 
     if (!isAudioStreamProvider(track.provider)) {
-      return NextResponse.json(
+      return privateJson(
         {
           error:
             "Only direct audio and Google Drive tracks can be streamed or saved offline.",
@@ -132,7 +137,7 @@ export async function GET(
         : track.url;
 
     if (!isSafePublicAudioUrl(upstreamTargetUrl)) {
-      return NextResponse.json(
+      return privateJson(
         { error: "Unsupported audio host." },
         { status: 400 }
       );
@@ -147,10 +152,59 @@ export async function GET(
       upstreamHeaders.Range = incomingRange;
     }
 
-    const upstream = await fetch(upstreamTargetUrl, {
-      redirect: "follow",
-      headers: upstreamHeaders,
-    });
+    const signal = AbortSignal.any([
+      request.signal,
+      AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+    ]);
+
+    let currentUrl = upstreamTargetUrl;
+    let upstream: Response | null = null;
+
+    for (let hop = 0; hop <= MAX_AUDIO_REDIRECT_HOPS; hop += 1) {
+      const res = await fetch(currentUrl, {
+        redirect: "manual",
+        headers: upstreamHeaders,
+        signal,
+      });
+
+      if (REDIRECT_STATUSES.has(res.status)) {
+        const location = res.headers.get("location");
+        void res.body?.cancel();
+        if (!location || hop === MAX_AUDIO_REDIRECT_HOPS) {
+          return privateJson(
+            { error: "Too many upstream audio redirects." },
+            { status: 502 }
+          );
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          return privateJson(
+            { error: "Unsupported audio redirect target." },
+            { status: 400 }
+          );
+        }
+        if (!isSafePublicAudioUrl(nextUrl)) {
+          return privateJson(
+            { error: "Unsupported audio redirect target." },
+            { status: 400 }
+          );
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      upstream = res;
+      break;
+    }
+
+    if (!upstream) {
+      return privateJson(
+        { error: "Failed to fetch upstream audio." },
+        { status: 502 }
+      );
+    }
 
     if (upstream.status === 416) {
       void upstream.body?.cancel();
@@ -164,16 +218,16 @@ export async function GET(
 
     if (!upstream.ok) {
       void upstream.body?.cancel();
-      return NextResponse.json(
+      return privateJson(
         { error: "Failed to fetch upstream audio." },
         { status: 502 }
       );
     }
 
-    // Re-check final redirected URL against SSRF rules
+    // Re-check final URL against SSRF rules (defense-in-depth for mocked/non-manual transports)
     if (upstream.url && !isSafePublicAudioUrl(upstream.url)) {
       void upstream.body?.cancel();
-      return NextResponse.json(
+      return privateJson(
         { error: "Unsupported audio redirect target." },
         { status: 400 }
       );
