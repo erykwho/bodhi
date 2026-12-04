@@ -33,6 +33,7 @@ import {
   filterOfflinePlayablePlaylistTracks,
   getEligibleOfflineDownloadTracks,
   getPlaylistCoverThumbnail,
+  indexTracksById,
   resolvePlaylistTracks,
 } from "@/lib/tracks/playlists";
 import { isAudioStreamProvider } from "@/lib/tracks/providers";
@@ -132,7 +133,6 @@ export function PlaylistDetailView({
   // Drag-to-reorder state (free custom playlist order)
   const [localOrderedIds, setLocalOrderedIds] = useState<string[] | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
 
   const effectiveTrackIds = localOrderedIds ?? playlist.trackIds;
   const effectivePlaylist = useMemo(
@@ -140,29 +140,31 @@ export function PlaylistDetailView({
     [effectiveTrackIds, playlist]
   );
 
+  const trackById = useMemo(() => indexTracksById(allTracks), [allTracks]);
+
   const playlistTracks = useMemo(
-    () => resolvePlaylistTracks(effectivePlaylist, allTracks),
-    [allTracks, effectivePlaylist]
+    () => resolvePlaylistTracks(effectivePlaylist, trackById),
+    [effectivePlaylist, trackById]
   );
 
   const offlinePlayableTracks = useMemo(
     () =>
       filterOfflinePlayablePlaylistTracks(
         effectivePlaylist,
-        allTracks,
+        trackById,
         savedAudio
       ),
-    [allTracks, effectivePlaylist, savedAudio]
+    [effectivePlaylist, savedAudio, trackById]
   );
 
   const eligibleDownloads = useMemo(
     () =>
       getEligibleOfflineDownloadTracks(
         effectivePlaylist,
-        allTracks,
+        trackById,
         savedAudio
       ),
-    [allTracks, effectivePlaylist, savedAudio]
+    [effectivePlaylist, savedAudio, trackById]
   );
 
   const hasAnyStreamTracks = useMemo(
@@ -171,8 +173,8 @@ export function PlaylistDetailView({
   );
 
   const coverThumbnail = useMemo(
-    () => getPlaylistCoverThumbnail(effectivePlaylist, allTracks),
-    [allTracks, effectivePlaylist]
+    () => getPlaylistCoverThumbnail(effectivePlaylist, trackById),
+    [effectivePlaylist, trackById]
   );
 
   const availableLibraryTracks = useMemo(() => {
@@ -229,23 +231,53 @@ export function PlaylistDetailView({
     [m.guided.playlists.errReorderPlaylist, onPlaylistUpdated, playlist.id]
   );
 
-  const activateDrag = useCallback((session: DragSession) => {
-    if (session.active) return;
-    session.active = true;
-    session.anchorY = session.currentY;
-    dragOffsetYRef.current = 0;
-    setDraggingId(session.trackId);
-    setDragOffsetY(0);
-    setErrorMessage(null);
+  const cachedRectsRef = useRef<{
+    scrollY: number;
+    rects: Array<{ top: number; height: number }>;
+  } | null>(null);
 
-    if (
-      session.pointerType === "touch" &&
-      typeof navigator !== "undefined" &&
-      "vibrate" in navigator
-    ) {
-      navigator.vibrate(15);
-    }
-  }, []);
+  const measureItemRects = useCallback(
+    (ids: string[], draggedId: string, currentOffset: number) => {
+      const rects = ids.map((id) => {
+        const el = itemElementsRef.current.get(id);
+        if (!el) return { top: 0, height: 0 };
+        const rect = el.getBoundingClientRect();
+        const isDragged = id === draggedId;
+        return {
+          top: isDragged ? rect.top - currentOffset : rect.top,
+          height: rect.height,
+        };
+      });
+      cachedRectsRef.current = { scrollY: window.scrollY, rects };
+      return rects;
+    },
+    []
+  );
+
+  const activateDrag = useCallback(
+    (session: DragSession) => {
+      if (session.active) return;
+      session.active = true;
+      session.anchorY = session.currentY;
+      dragOffsetYRef.current = 0;
+      measureItemRects(orderedIdsRef.current, session.trackId, 0);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "translate3d(0, 0px, 0) scale(1.02)";
+      }
+      setDraggingId(session.trackId);
+      setErrorMessage(null);
+
+      if (
+        session.pointerType === "touch" &&
+        typeof navigator !== "undefined" &&
+        "vibrate" in navigator
+      ) {
+        navigator.vibrate(15);
+      }
+    },
+    [measureItemRects]
+  );
 
   const endDrag = useCallback(
     (commit: boolean) => {
@@ -256,12 +288,17 @@ export function PlaylistDetailView({
         window.clearTimeout(session.longPressTimer);
       }
 
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "";
+      }
+
       const wasActive = session.active;
       const initialIds = session.initialIds;
       dragSessionRef.current = null;
       dragOffsetYRef.current = 0;
+      cachedRectsRef.current = null;
       setDraggingId(null);
-      setDragOffsetY(0);
 
       if (!wasActive) return;
 
@@ -317,17 +354,20 @@ export function PlaylistDetailView({
         return;
       }
 
-      const currentOffset = dragOffsetYRef.current;
-      const itemRects = currentIds.map((id) => {
-        const el = itemElementsRef.current.get(id);
-        if (!el) return { top: 0, height: 0 };
-        const rect = el.getBoundingClientRect();
-        const isDragged = id === session.trackId;
-        return {
-          top: isDragged ? rect.top - currentOffset : rect.top,
-          height: rect.height,
-        };
-      });
+      const cached = cachedRectsRef.current;
+      const itemRects =
+        cached && cached.rects.length === currentIds.length
+          ? cached.scrollY === window.scrollY
+            ? cached.rects
+            : cached.rects.map((r) => ({
+                top: r.top - (window.scrollY - cached.scrollY),
+                height: r.height,
+              }))
+          : measureItemRects(
+              currentIds,
+              session.trackId,
+              dragOffsetYRef.current
+            );
 
       const targetIndex = computeTargetIndex(
         event.clientY,
@@ -342,6 +382,7 @@ export function PlaylistDetailView({
 
         const reordered = reorderItems(currentIds, currentIndex, targetIndex);
         orderedIdsRef.current = reordered;
+        cachedRectsRef.current = null;
         setLocalOrderedIds(reordered);
 
         if (
@@ -355,7 +396,17 @@ export function PlaylistDetailView({
 
       const nextOffset = event.clientY - session.anchorY;
       dragOffsetYRef.current = nextOffset;
-      setDragOffsetY(nextOffset);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = `translate3d(0, ${nextOffset}px, 0) scale(1.02)`;
+      }
+
+      const edgeThreshold = 72;
+      if (event.clientY < edgeThreshold) {
+        window.scrollBy(0, -8);
+      } else if (event.clientY > window.innerHeight - edgeThreshold) {
+        window.scrollBy(0, 8);
+      }
     };
 
     const handlePointerUp = (event: PointerEvent) => {
@@ -379,7 +430,7 @@ export function PlaylistDetailView({
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
     };
-  }, [activateDrag, endDrag]);
+  }, [activateDrag, endDrag, measureItemRects]);
 
   useEffect(() => {
     if (draggingId === null) return;
@@ -571,24 +622,58 @@ export function PlaylistDetailView({
     }
   };
 
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      batchAbortRef.current?.abort();
+    };
+  }, []);
+
   const handleBatchDownloadOffline = async () => {
     if (!isOnline || eligibleDownloads.length === 0 || batchProgress) return;
     setErrorMessage(null);
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     const targets = [...eligibleDownloads];
     let failedCount = 0;
+    let completedCount = 0;
+    let nextIndex = 0;
 
-    for (let i = 0; i < targets.length; i++) {
-      setBatchProgress({ current: i + 1, total: targets.length });
-      try {
-        await saveTrackAudioOffline(targets[i], isAuthenticated);
-      } catch {
-        failedCount += 1;
+    setBatchProgress({ current: 1, total: targets.length });
+
+    const runWorker = async () => {
+      while (!controller.signal.aborted) {
+        const idx = nextIndex++;
+        if (idx >= targets.length) break;
+        try {
+          await saveTrackAudioOffline(targets[idx], isAuthenticated);
+        } catch {
+          if (!controller.signal.aborted) {
+            failedCount += 1;
+          }
+        }
+        completedCount += 1;
+        if (!controller.signal.aborted) {
+          setBatchProgress({
+            current: Math.min(targets.length, completedCount + 1),
+            total: targets.length,
+          });
+        }
       }
-    }
+    };
 
-    setBatchProgress(null);
-    if (failedCount > 0) {
-      setErrorMessage(m.guided.errOfflineDownload);
+    const workerCount = Math.min(2, targets.length);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    if (batchAbortRef.current === controller) {
+      batchAbortRef.current = null;
+    }
+    if (!controller.signal.aborted) {
+      setBatchProgress(null);
+      if (failedCount > 0) {
+        setErrorMessage(m.guided.errOfflineDownload);
+      }
     }
   };
 
@@ -961,7 +1046,7 @@ export function PlaylistDetailView({
                   style={
                     isDragged
                       ? {
-                          transform: `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)`,
+                          willChange: "transform",
                         }
                       : undefined
                   }

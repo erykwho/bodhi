@@ -47,25 +47,73 @@ export function PullToRefresh({
   className,
 }: PullToRefreshProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [pullDistance, setPullDistance] = useState(0);
+  const indicatorRef = useRef<HTMLDivElement>(null);
+  const iconRef = useRef<SVGSVGElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const [phase, setPhase] = useState<"idle" | "pulling" | "ready" | "refreshing">("idle");
   const [isDragging, setIsDragging] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const startXRef = useRef(0);
   const startYRef = useRef(0);
   const trackingRef = useRef(false);
   const pullingRef = useRef(false);
   const distanceRef = useRef(0);
+  const phaseRef = useRef<"idle" | "pulling" | "ready" | "refreshing">("idle");
   const crossedThresholdRef = useRef(false);
   const refreshingRef = useRef(false);
   const disabledRef = useRef(disabled);
 
+  const applyVisualDistance = (distance: number, refreshing: boolean) => {
+    const nextPhase = getPullPhase(distance, refreshing);
+    const progress = getPullProgress(distance);
+    const showIndicator = nextPhase !== "idle";
+
+    const indicatorEl = indicatorRef.current;
+    if (indicatorEl) {
+      indicatorEl.style.opacity = String(
+        showIndicator ? Math.max(0.25, progress) : 0
+      );
+      indicatorEl.style.transform = showIndicator
+        ? `translate3d(0, ${Math.max(0, distance - 44)}px, 0) scale(${0.92 + progress * 0.08})`
+        : "translate3d(0, -16px, 0) scale(0.9)";
+    }
+
+    const iconEl = iconRef.current;
+    if (iconEl) {
+      iconEl.style.transform =
+        nextPhase !== "refreshing"
+          ? `rotate(${Math.round(progress * 270)}deg)`
+          : "";
+    }
+
+    const contentEl = contentRef.current;
+    if (contentEl) {
+      contentEl.style.transform =
+        distance > 0 ? `translate3d(0, ${distance}px, 0)` : "";
+    }
+
+    if (phaseRef.current !== nextPhase) {
+      phaseRef.current = nextPhase;
+      setPhase(nextPhase);
+    }
+  };
+
   useEffect(() => {
     disabledRef.current = disabled;
-    if (disabled) {
+    if (disabled && !refreshingRef.current) {
       trackingRef.current = false;
       pullingRef.current = false;
       distanceRef.current = 0;
+      const indicatorEl = indicatorRef.current;
+      if (indicatorEl) {
+        indicatorEl.style.opacity = "0";
+        indicatorEl.style.transform = "translate3d(0, -16px, 0) scale(0.9)";
+      }
+      const contentEl = contentRef.current;
+      if (contentEl) {
+        contentEl.style.transform = "";
+      }
     }
   }, [disabled]);
 
@@ -83,7 +131,7 @@ export function PullToRefresh({
       crossedThresholdRef.current = false;
       distanceRef.current = 0;
       setIsDragging(false);
-      setPullDistance(0);
+      applyVisualDistance(0, false);
     }
 
     function handleTouchStart(event: TouchEvent) {
@@ -149,7 +197,7 @@ export function PullToRefresh({
       if (nextDistance <= 0) {
         if (pullingRef.current) {
           distanceRef.current = 0;
-          setPullDistance(0);
+          applyVisualDistance(0, false);
         }
         return;
       }
@@ -173,7 +221,7 @@ export function PullToRefresh({
       }
 
       distanceRef.current = nextDistance;
-      setPullDistance(nextDistance);
+      applyVisualDistance(nextDistance, false);
     }
 
     function handleTouchEnd() {
@@ -193,8 +241,7 @@ export function PullToRefresh({
         refreshingRef.current = true;
         distanceRef.current = PULL_REFRESH_HOLD_DISTANCE;
         setIsDragging(false);
-        setIsRefreshing(true);
-        setPullDistance(PULL_REFRESH_HOLD_DISTANCE);
+        applyVisualDistance(PULL_REFRESH_HOLD_DISTANCE, true);
 
         reloadTimeout = window.setTimeout(() => {
           window.location.reload();
@@ -221,15 +268,12 @@ export function PullToRefresh({
   }, []);
 
   const { m } = useI18n();
-  const effectiveDistance = disabled && !isRefreshing ? 0 : pullDistance;
-  const phase = getPullPhase(effectiveDistance, isRefreshing);
-  const progress = getPullProgress(effectiveDistance);
-  const showIndicator = phase !== "idle";
+  const effectivePhase = disabled && phase !== "refreshing" ? "idle" : phase;
 
   const label =
-    phase === "refreshing"
+    effectivePhase === "refreshing"
       ? m.pullToRefresh.refreshing
-      : phase === "ready"
+      : effectivePhase === "ready"
         ? m.pullToRefresh.release
         : m.pullToRefresh.pull;
 
@@ -237,36 +281,31 @@ export function PullToRefresh({
     <div ref={containerRef} className={cn("relative", className)}>
       {/* Floating Pull-to-Refresh indicator */}
       <div
+        ref={indicatorRef}
         aria-live="polite"
         className={cn(
           "pointer-events-none fixed inset-x-0 top-14 z-30 flex justify-center lg:hidden",
-          !isDragging && "transition-all duration-200 ease-out"
+          !isDragging && "transition-[transform,opacity] duration-200 ease-out"
         )}
         style={{
-          opacity: showIndicator ? Math.max(0.25, progress) : 0,
-          transform: showIndicator
-            ? `translateY(${Math.max(0, effectiveDistance - 44)}px) scale(${0.92 + progress * 0.08})`
-            : "translateY(-16px) scale(0.9)",
+          opacity: 0,
+          transform: "translate3d(0, -16px, 0) scale(0.9)",
         }}
       >
         <div
           className={cn(
-            "flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur-md transition-colors",
-            phase === "ready" || phase === "refreshing"
+            "flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-md transition-colors",
+            effectivePhase === "ready" || effectivePhase === "refreshing"
               ? "border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]"
-              : "border-black/8 bg-[var(--surface)]/95 text-[var(--foreground-muted)] dark:border-white/12"
+              : "border-black/8 bg-[var(--surface)] text-[var(--foreground-muted)] dark:border-white/12"
           )}
         >
           <RefreshCw
+            ref={iconRef}
             className={cn(
               "h-3.5 w-3.5 shrink-0",
-              phase === "refreshing" && "animate-spin"
+              effectivePhase === "refreshing" && "animate-spin"
             )}
-            style={
-              phase !== "refreshing"
-                ? { transform: `rotate(${Math.round(progress * 270)}deg)` }
-                : undefined
-            }
           />
           <span>{label}</span>
         </div>
@@ -274,14 +313,10 @@ export function PullToRefresh({
 
       {/* Smoothly translated content container */}
       <div
+        ref={contentRef}
         className={cn(
           !isDragging && "transition-transform duration-200 ease-out"
         )}
-        style={
-          effectiveDistance > 0
-            ? { transform: `translateY(${effectiveDistance}px)` }
-            : undefined
-        }
       >
         {children}
       </div>

@@ -1475,7 +1475,11 @@ export function MeditationTimer({
                 {phase === "running" && (
                   <div
                     aria-hidden="true"
-                    className="animate-breathe pointer-events-none absolute h-64 w-64 rounded-full bg-[var(--accent)]/12 blur-2xl"
+                    className="animate-breathe pointer-events-none absolute h-64 w-64 rounded-full"
+                    style={{
+                      background:
+                        "radial-gradient(circle, color-mix(in srgb, var(--accent) 18%, transparent) 0%, transparent 70%)",
+                    }}
                   />
                 )}
 

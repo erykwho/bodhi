@@ -195,8 +195,13 @@ export function RetentionBreathing({
   const currentRoundRef = useRef<number>(1);
   const holdsSecRef = useRef<number[]>([]);
   const lastPowerStepRef = useRef<number>(-1);
+  const lastDiscreteKeyRef = useRef<string>("");
   const sessionStartedAtRef = useRef<string | null>(null);
   const audioRef = useRef<MeditationAudioEngine | null>(null);
+  const outerOrbRef = useRef<HTMLDivElement>(null);
+  const midOrbRef = useRef<HTMLDivElement>(null);
+  const innerOrbRef = useRef<HTMLDivElement>(null);
+  const arcCircleRef = useRef<SVGCircleElement>(null);
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
@@ -343,6 +348,10 @@ export function RetentionBreathing({
       const liveStage = getLiveStageElapsedMs(now);
       const activeStage = stageRef.current;
 
+      let frameOrbScale = 0;
+      let frameArcProgress = 0;
+      let discreteKey = `${activeStage}:${currentRoundRef.current}:${Math.floor(liveSession / 1000)}`;
+
       if (activeStage === "power") {
         const snap = computePowerBreathSnapshot(
           liveStage,
@@ -355,6 +364,10 @@ export function RetentionBreathing({
           frameId = window.requestAnimationFrame(tick);
           return;
         }
+
+        frameOrbScale = snap.orbScale;
+        frameArcProgress = snap.breathNumber / snap.totalBreaths;
+        discreteKey += `:${snap.phaseStepIndex}:${snap.breathNumber}`;
 
         if (snap.phaseStepIndex !== lastPowerStepRef.current) {
           lastPowerStepRef.current = snap.phaseStepIndex;
@@ -374,6 +387,10 @@ export function RetentionBreathing({
             }
           }
         }
+      } else if (activeStage === "retention") {
+        frameOrbScale = 0;
+        frameArcProgress = (liveStage % 60_000) / 60_000;
+        discreteKey += `:${Math.floor(liveStage / 1000)}`;
       } else if (activeStage === "recoveryInhale") {
         const snap = computeRecoverySnapshot(
           "recoveryInhale",
@@ -389,6 +406,9 @@ export function RetentionBreathing({
           frameId = window.requestAnimationFrame(tick);
           return;
         }
+        frameOrbScale = snap.orbScale;
+        frameArcProgress = snap.progress;
+        discreteKey += `:${snap.countdownSec}`;
       } else if (activeStage === "recoveryHold") {
         const snap = computeRecoverySnapshot(
           "recoveryHold",
@@ -409,6 +429,9 @@ export function RetentionBreathing({
           frameId = window.requestAnimationFrame(tick);
           return;
         }
+        frameOrbScale = snap.orbScale;
+        frameArcProgress = snap.progress;
+        discreteKey += `:${snap.countdownSec}`;
       } else if (activeStage === "recoveryExhale") {
         const snap = computeRecoverySnapshot(
           "recoveryExhale",
@@ -440,10 +463,35 @@ export function RetentionBreathing({
           handleCompleteSession(liveSession);
           return;
         }
+        frameOrbScale = snap.orbScale;
+        frameArcProgress = snap.progress;
+        discreteKey += `:${snap.countdownSec}`;
       }
 
-      setSessionElapsedMs(liveSession);
-      setStageElapsedMs(liveStage);
+      // Drive smooth 60-120fps orb scale & progress arc directly on DOM refs
+      const nextOuter = 0.72 + frameOrbScale * 0.34;
+      const nextMid = 0.78 + frameOrbScale * 0.26;
+      const nextInner = 0.86 + frameOrbScale * 0.16;
+      const nextOffset = ARC_CIRCUMFERENCE * (1 - frameArcProgress);
+      if (outerOrbRef.current) {
+        outerOrbRef.current.style.transform = `scale(${nextOuter.toFixed(3)})`;
+      }
+      if (midOrbRef.current) {
+        midOrbRef.current.style.transform = `scale(${nextMid.toFixed(3)})`;
+      }
+      if (innerOrbRef.current) {
+        innerOrbRef.current.style.transform = `scale(${nextInner.toFixed(3)})`;
+      }
+      if (arcCircleRef.current) {
+        arcCircleRef.current.style.strokeDashoffset = String(nextOffset);
+      }
+
+      if (discreteKey !== lastDiscreteKeyRef.current) {
+        lastDiscreteKeyRef.current = discreteKey;
+        setSessionElapsedMs(liveSession);
+        setStageElapsedMs(liveStage);
+      }
+
       frameId = window.requestAnimationFrame(tick);
     };
 
@@ -1290,6 +1338,7 @@ export function RetentionBreathing({
               }`}
             >
               <div
+                ref={outerOrbRef}
                 aria-hidden="true"
                 style={{ transform: `scale(${outerScale.toFixed(3)})` }}
                 className={`pointer-events-none absolute h-60 w-60 rounded-full transition-colors duration-500 ${
@@ -1299,6 +1348,7 @@ export function RetentionBreathing({
                 }`}
               />
               <div
+                ref={midOrbRef}
                 aria-hidden="true"
                 style={{ transform: `scale(${midScale.toFixed(3)})` }}
                 className={`pointer-events-none absolute h-48 w-48 rounded-full transition-colors duration-500 ${
@@ -1308,6 +1358,7 @@ export function RetentionBreathing({
                 }`}
               />
               <div
+                ref={innerOrbRef}
                 aria-hidden="true"
                 style={{ transform: `scale(${innerScale.toFixed(3)})` }}
                 className={`pointer-events-none absolute h-40 w-40 rounded-full border transition-colors duration-500 ${
@@ -1334,6 +1385,7 @@ export function RetentionBreathing({
                   className="text-black/6 dark:text-white/10"
                 />
                 <circle
+                  ref={arcCircleRef}
                   cx={ARC_SIZE / 2}
                   cy={ARC_SIZE / 2}
                   r={ARC_RADIUS}

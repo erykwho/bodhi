@@ -57,15 +57,15 @@ interface MeditationHistoryProps {
   onSessionDeleted: (id: string) => void;
 }
 
-function formatSessionTimestamp(iso: string, intlTag: string): string {
+const HISTORY_PAGE_SIZE = 30;
+
+function formatSessionTimestamp(
+  iso: string,
+  formatter: Intl.DateTimeFormat
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(intlTag, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return formatter.format(date);
 }
 
 export function MeditationHistory({
@@ -80,6 +80,7 @@ export function MeditationHistory({
   const { intlTag, m } = useI18n();
   const [period, setPeriod] = useState<HistoryPeriod>("all");
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(HISTORY_PAGE_SIZE);
 
   // Manual session log form state
   const [isLoggingManual, setIsLoggingManual] = useState<boolean>(false);
@@ -105,15 +106,22 @@ export function MeditationHistory({
 
   const userId = user?.id ?? null;
 
+  const timestampFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(intlTag, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    [intlTag]
+  );
+
   // All-time stats for streaks; period-filtered sessions for Total, Sessions, and list
   const allTimeStats = useMemo(() => computeHistoryStats(sessions), [sessions]);
   const periodSessions = useMemo(
     () => filterSessionsByPeriod(sessions, period),
     [period, sessions]
-  );
-  const periodStats = useMemo(
-    () => computeHistoryStats(periodSessions),
-    [periodSessions]
   );
 
   const displayedSessions = useMemo(() => {
@@ -128,6 +136,20 @@ export function MeditationHistory({
     }
     return periodSessions;
   }, [periodSessions, selectedDateKey, sessions]);
+
+  const displayedTotalSeconds = useMemo(
+    () =>
+      displayedSessions.reduce(
+        (sum, s) => sum + Math.max(0, s.actualDurationSec),
+        0
+      ),
+    [displayedSessions]
+  );
+
+  const visibleSessions = useMemo(
+    () => displayedSessions.slice(0, visibleCount),
+    [displayedSessions, visibleCount]
+  );
 
   const startEditingNote = useCallback((session: MeditationSessionItem) => {
     setEditingId(session.id);
@@ -518,7 +540,7 @@ export function MeditationHistory({
             <span>{m.history.total}</span>
           </div>
           <p className="mt-1 text-base font-semibold tracking-tight text-[var(--foreground)] tabular-nums">
-            {formatTotalTime(periodStats.totalSeconds)}
+            {formatTotalTime(displayedTotalSeconds)}
           </p>
         </div>
 
@@ -548,7 +570,7 @@ export function MeditationHistory({
             <span>{m.history.sessions}</span>
           </div>
           <p className="mt-1 text-base font-semibold tracking-tight text-[var(--foreground)] tabular-nums">
-            {periodStats.totalSessions}
+            {displayedSessions.length}
           </p>
         </div>
       </div>
@@ -557,7 +579,10 @@ export function MeditationHistory({
       <HistoryCalendar
         sessions={sessions}
         selectedDateKey={selectedDateKey}
-        onSelectDateKey={setSelectedDateKey}
+        onSelectDateKey={(key) => {
+          setSelectedDateKey(key);
+          setVisibleCount(HISTORY_PAGE_SIZE);
+        }}
       />
 
       {errorMessage && (
@@ -583,7 +608,7 @@ export function MeditationHistory({
         </div>
       ) : (
         <ul className="flex flex-col gap-2.5">
-          {displayedSessions.map((session) => {
+          {visibleSessions.map((session) => {
             const isEditing = editingId === session.id;
             const isPending = Boolean(
               session.pendingSync || isPendingSessionId(session.id)
@@ -627,7 +652,10 @@ export function MeditationHistory({
                         </span>
                         <span>·</span>
                         <span>
-                          {formatSessionTimestamp(session.endedAt, intlTag)}
+                          {formatSessionTimestamp(
+                            session.endedAt,
+                            timestampFormatter
+                          )}
                         </span>
                         {!session.completed && (
                           <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--warm-amber)]">
@@ -767,6 +795,16 @@ export function MeditationHistory({
             );
           })}
         </ul>
+      )}
+      {displayedSessions.length > visibleCount && (
+        <button
+          type="button"
+          onClick={() => setVisibleCount((prev) => prev + HISTORY_PAGE_SIZE)}
+          className="mx-auto inline-flex min-h-11 items-center justify-center rounded-full border border-black/8 bg-[var(--surface)] px-5 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)] dark:border-white/12"
+        >
+          +{Math.min(HISTORY_PAGE_SIZE, displayedSessions.length - visibleCount)}{" "}
+          / {displayedSessions.length}
+        </button>
       )}
     </section>
   );

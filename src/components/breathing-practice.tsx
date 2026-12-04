@@ -266,8 +266,13 @@ function RhythmicBreathingPractice({
   const segmentStartTimestampRef = useRef<number | null>(null);
   const accumulatedElapsedMsRef = useRef<number>(0);
   const lastPhaseStepRef = useRef<number>(-1);
+  const lastDiscreteKeyRef = useRef<string>("");
   const sessionStartedAtRef = useRef<string | null>(null);
   const audioRef = useRef<MeditationAudioEngine | null>(null);
+  const outerOrbRef = useRef<HTMLDivElement>(null);
+  const midOrbRef = useRef<HTMLDivElement>(null);
+  const innerOrbRef = useRef<HTMLDivElement>(null);
+  const arcCircleRef = useRef<SVGCircleElement>(null);
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
@@ -366,7 +371,32 @@ function RhythmicBreathingPractice({
         }
       }
 
-      setElapsedMs(liveElapsed);
+      // Drive smooth 60-120fps orb scale & progress arc directly on DOM refs
+      const nextOuter = 0.72 + snap.orbScale * 0.34;
+      const nextMid = 0.78 + snap.orbScale * 0.26;
+      const nextInner = 0.86 + snap.orbScale * 0.16;
+      const nextOffset = ARC_CIRCUMFERENCE * (1 - snap.phaseProgress);
+      if (outerOrbRef.current) {
+        outerOrbRef.current.style.transform = `scale(${nextOuter.toFixed(3)})`;
+      }
+      if (midOrbRef.current) {
+        midOrbRef.current.style.transform = `scale(${nextMid.toFixed(3)})`;
+      }
+      if (innerOrbRef.current) {
+        innerOrbRef.current.style.transform = `scale(${nextInner.toFixed(3)})`;
+      }
+      if (arcCircleRef.current) {
+        arcCircleRef.current.style.strokeDashoffset = String(nextOffset);
+      }
+
+      // Trigger React re-render only when discrete displayed text/phase changes (~1-2 Hz)
+      const remSec = Math.ceil(Math.max(0, totalDurationMs - liveElapsed) / 1000);
+      const discreteKey = `${snap.phaseStepIndex}:${snap.phaseCountdownSec}:${remSec}:${snap.completedCycles}`;
+      if (discreteKey !== lastDiscreteKeyRef.current) {
+        lastDiscreteKeyRef.current = discreteKey;
+        setElapsedMs(liveElapsed);
+      }
+
       frameId = window.requestAnimationFrame(tick);
     };
 
@@ -982,6 +1012,7 @@ function RhythmicBreathingPractice({
           {/* Layered Organic Breathing Orb */}
           <div className="relative flex h-64 w-64 items-center justify-center">
             <div
+              ref={outerOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${outerScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-60 w-60 rounded-full transition-colors duration-500 ${
@@ -991,6 +1022,7 @@ function RhythmicBreathingPractice({
               }`}
             />
             <div
+              ref={midOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${midScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-48 w-48 rounded-full transition-colors duration-500 ${
@@ -1000,6 +1032,7 @@ function RhythmicBreathingPractice({
               }`}
             />
             <div
+              ref={innerOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${innerScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-40 w-40 rounded-full border transition-colors duration-500 ${
@@ -1026,6 +1059,7 @@ function RhythmicBreathingPractice({
                 className="text-black/6 dark:text-white/10"
               />
               <circle
+                ref={arcCircleRef}
                 cx={ARC_SIZE / 2}
                 cy={ARC_SIZE / 2}
                 r={ARC_RADIUS}

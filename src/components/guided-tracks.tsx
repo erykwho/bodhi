@@ -73,6 +73,7 @@ import {
   MAX_PLAYLIST_NAME_LENGTH,
   filterOfflinePlayablePlaylistTracks,
   getPlaylistCoverThumbnail,
+  indexTracksById,
   parsePlaylistUrl,
   removeTrackFromPlaylists,
   resolvePlaylistTracks,
@@ -234,7 +235,6 @@ export function GuidedTracks({
 
   // Drag-to-reorder state
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
 
   const tracksRef = useRef<FavoriteTrackItem[]>(tracks);
   const togglingFavoriteRef = useRef<Set<string>>(new Set());
@@ -471,8 +471,9 @@ export function GuidedTracks({
     [navigate]
   );
 
-  const detectedProvider = parseTrackUrl(urlInput)?.provider ?? null;
-  const detectedPlaylistUrl = parsePlaylistUrl(urlInput);
+  const trackById = useMemo(() => indexTracksById(tracks), [tracks]);
+  const detectedProvider = isAdding ? (parseTrackUrl(urlInput)?.provider ?? null) : null;
+  const detectedPlaylistUrl = isAdding ? parsePlaylistUrl(urlInput) : null;
 
   const favoriteCount = useMemo(
     () => tracks.filter((track) => track.isFavorite).length,
@@ -543,54 +544,103 @@ export function GuidedTracks({
     setIsAdding(false);
   }, []);
 
-  const handleResolveMetadata = useCallback(async (rawUrl: string) => {
-    const parsed = parseTrackUrl(rawUrl);
-    if (!parsed) {
-      setResolvedMeta(null);
-      return;
-    }
+  const resolveAbortRef = useRef<AbortController | null>(null);
+  const resolveDebounceRef = useRef<number | null>(null);
+  const lastResolvedCanonicalUrlRef = useRef<string | null>(null);
 
-    setIsResolving(true);
-    setErrorMessage(null);
-    try {
-      const response = await fetch("/api/tracks/resolve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: rawUrl }),
-      });
+  useEffect(() => {
+    return () => {
+      if (resolveDebounceRef.current !== null) {
+        window.clearTimeout(resolveDebounceRef.current);
+      }
+      resolveAbortRef.current?.abort();
+    };
+  }, []);
 
-      const data = (await response.json()) as {
-        metadata?: ResolvedTrackMetadata;
-        error?: string;
-      };
-
-      if (!response.ok || !data.metadata) {
-        setErrorMessage(data.error ?? m.guided.errFetchMetadata);
+  const handleResolveMetadata = useCallback(
+    async (rawUrl: string) => {
+      const parsed = parseTrackUrl(rawUrl);
+      if (!parsed) {
+        setResolvedMeta(null);
+        lastResolvedCanonicalUrlRef.current = null;
         return;
       }
 
-      setResolvedMeta(data.metadata);
-      setTitleInput((prev) => (prev.trim() ? prev : data.metadata!.title));
-    } catch {
-      setErrorMessage(m.guided.errFetchMetadata);
-    } finally {
-      setIsResolving(false);
-    }
-  }, [m.guided.errFetchMetadata]);
+      if (lastResolvedCanonicalUrlRef.current === parsed.canonicalUrl) {
+        return;
+      }
+
+      resolveAbortRef.current?.abort();
+      const controller = new AbortController();
+      resolveAbortRef.current = controller;
+      lastResolvedCanonicalUrlRef.current = parsed.canonicalUrl;
+
+      setIsResolving(true);
+      setErrorMessage(null);
+      try {
+        const response = await fetch("/api/tracks/resolve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: rawUrl }),
+          signal: controller.signal,
+        });
+
+        const data = (await response.json()) as {
+          metadata?: ResolvedTrackMetadata;
+          error?: string;
+        };
+
+        if (controller.signal.aborted) return;
+
+        if (!response.ok || !data.metadata) {
+          lastResolvedCanonicalUrlRef.current = null;
+          setErrorMessage(data.error ?? m.guided.errFetchMetadata);
+          return;
+        }
+
+        setResolvedMeta(data.metadata);
+        setTitleInput((prev) => (prev.trim() ? prev : data.metadata!.title));
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        lastResolvedCanonicalUrlRef.current = null;
+        setErrorMessage(m.guided.errFetchMetadata);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsResolving(false);
+        }
+      }
+    },
+    [m.guided.errFetchMetadata]
+  );
 
   const handleUrlChange = useCallback(
     (nextValue: string) => {
       setUrlInput(nextValue);
       setErrorMessage(null);
+      if (resolveDebounceRef.current !== null) {
+        window.clearTimeout(resolveDebounceRef.current);
+        resolveDebounceRef.current = null;
+      }
       if (!nextValue.trim()) {
+        resolveAbortRef.current?.abort();
+        lastResolvedCanonicalUrlRef.current = null;
         setResolvedMeta(null);
         setTitleInput("");
         return;
       }
-      // Auto-resolve when a valid YouTube or SoundCloud link is pasted
-      if (parseTrackUrl(nextValue)) {
-        void handleResolveMetadata(nextValue);
+      // Auto-resolve with 350ms debounce when a valid link is pasted/typed
+      const parsed = parseTrackUrl(nextValue);
+      if (parsed) {
+        if (lastResolvedCanonicalUrlRef.current === parsed.canonicalUrl) {
+          return;
+        }
+        resolveDebounceRef.current = window.setTimeout(() => {
+          resolveDebounceRef.current = null;
+          void handleResolveMetadata(nextValue);
+        }, 350);
       } else {
+        resolveAbortRef.current?.abort();
+        lastResolvedCanonicalUrlRef.current = null;
         setResolvedMeta(null);
       }
     },
@@ -1007,23 +1057,53 @@ export function GuidedTracks({
     [m.guided.errReorderTracks, setTracks]
   );
 
-  const activateDrag = useCallback((session: DragSession) => {
-    if (session.active) return;
-    session.active = true;
-    session.anchorY = session.currentY;
-    dragOffsetYRef.current = 0;
-    setDraggingId(session.trackId);
-    setDragOffsetY(0);
-    setErrorMessage(null);
+  const cachedRectsRef = useRef<{
+    scrollY: number;
+    rects: Array<{ top: number; height: number }>;
+  } | null>(null);
 
-    if (
-      session.pointerType === "touch" &&
-      typeof navigator !== "undefined" &&
-      "vibrate" in navigator
-    ) {
-      navigator.vibrate(15);
-    }
-  }, []);
+  const measureItemRects = useCallback(
+    (list: FavoriteTrackItem[], draggedId: string, currentOffset: number) => {
+      const rects = list.map((item) => {
+        const el = itemElementsRef.current.get(item.id);
+        if (!el) return { top: 0, height: 0 };
+        const rect = el.getBoundingClientRect();
+        const isDragged = item.id === draggedId;
+        return {
+          top: isDragged ? rect.top - currentOffset : rect.top,
+          height: rect.height,
+        };
+      });
+      cachedRectsRef.current = { scrollY: window.scrollY, rects };
+      return rects;
+    },
+    []
+  );
+
+  const activateDrag = useCallback(
+    (session: DragSession) => {
+      if (session.active) return;
+      session.active = true;
+      session.anchorY = session.currentY;
+      dragOffsetYRef.current = 0;
+      measureItemRects(tracksRef.current, session.trackId, 0);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "translate3d(0, 0px, 0) scale(1.02)";
+      }
+      setDraggingId(session.trackId);
+      setErrorMessage(null);
+
+      if (
+        session.pointerType === "touch" &&
+        typeof navigator !== "undefined" &&
+        "vibrate" in navigator
+      ) {
+        navigator.vibrate(15);
+      }
+    },
+    [measureItemRects]
+  );
 
   const endDrag = useCallback(
     (commit: boolean) => {
@@ -1034,12 +1114,17 @@ export function GuidedTracks({
         window.clearTimeout(session.longPressTimer);
       }
 
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "";
+      }
+
       const wasActive = session.active;
       const initialTracksSnapshot = session.initialTracks;
       dragSessionRef.current = null;
       dragOffsetYRef.current = 0;
+      cachedRectsRef.current = null;
       setDraggingId(null);
-      setDragOffsetY(0);
 
       if (!wasActive) return;
 
@@ -1098,18 +1183,20 @@ export function GuidedTracks({
         return;
       }
 
-      // Measure resting slot rects (compensating for the dragged card's current translateY)
-      const currentOffset = dragOffsetYRef.current;
-      const itemRects = currentList.map((item) => {
-        const el = itemElementsRef.current.get(item.id);
-        if (!el) return { top: 0, height: 0 };
-        const rect = el.getBoundingClientRect();
-        const isDragged = item.id === session.trackId;
-        return {
-          top: isDragged ? rect.top - currentOffset : rect.top,
-          height: rect.height,
-        };
-      });
+      const cached = cachedRectsRef.current;
+      const itemRects =
+        cached && cached.rects.length === currentList.length
+          ? cached.scrollY === window.scrollY
+            ? cached.rects
+            : cached.rects.map((r) => ({
+                top: r.top - (window.scrollY - cached.scrollY),
+                height: r.height,
+              }))
+          : measureItemRects(
+              currentList,
+              session.trackId,
+              dragOffsetYRef.current
+            );
 
       const targetIndex = computeGroupedTargetIndex(
         event.clientY,
@@ -1125,6 +1212,7 @@ export function GuidedTracks({
 
         const reordered = reorderItems(currentList, currentIndex, targetIndex);
         tracksRef.current = reordered;
+        cachedRectsRef.current = null;
         setTracks(reordered);
 
         if (
@@ -1138,7 +1226,10 @@ export function GuidedTracks({
 
       const nextOffset = event.clientY - session.anchorY;
       dragOffsetYRef.current = nextOffset;
-      setDragOffsetY(nextOffset);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = `translate3d(0, ${nextOffset}px, 0) scale(1.02)`;
+      }
 
       // Gentle edge auto-scroll when dragging near top or bottom of viewport
       const edgeThreshold = 72;
@@ -1170,7 +1261,7 @@ export function GuidedTracks({
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
     };
-  }, [activateDrag, endDrag, setTracks]);
+  }, [activateDrag, endDrag, measureItemRects, setTracks]);
 
   // Lock touch scrolling and text selection only while a drag is actively in progress
   useEffect(() => {
@@ -1877,13 +1968,13 @@ export function GuidedTracks({
         ) : (
           <ul className="flex flex-col gap-2.5">
             {playlists.map((playlist) => {
-              const resolvedTracks = resolvePlaylistTracks(playlist, tracks);
+              const resolvedTracks = resolvePlaylistTracks(playlist, trackById);
               const offlineCount = filterOfflinePlayablePlaylistTracks(
                 playlist,
-                tracks,
+                trackById,
                 offlineGuided.savedAudio
               ).length;
-              const cover = getPlaylistCoverThumbnail(playlist, tracks);
+              const cover = getPlaylistCoverThumbnail(playlist, trackById);
 
               return (
                 <li
@@ -2263,7 +2354,7 @@ export function GuidedTracks({
                   style={
                     isDragged
                       ? {
-                          transform: `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)`,
+                          willChange: "transform",
                         }
                       : undefined
                   }

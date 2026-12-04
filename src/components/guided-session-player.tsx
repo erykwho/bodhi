@@ -701,7 +701,10 @@ export function GuidedSessionPlayer({
         playSegmentStartRef.current !== null
           ? Math.max(0, Date.now() - playSegmentStartRef.current)
           : 0;
-      setExternalElapsedMs(accumulatedListenMsRef.current + activeSegmentMs);
+      const nextMs = accumulatedListenMsRef.current + activeSegmentMs;
+      setExternalElapsedMs((prev) =>
+        Math.floor(prev / 1000) === Math.floor(nextMs / 1000) ? prev : nextMs
+      );
     };
 
     const intervalId = window.setInterval(syncElapsed, 250);
