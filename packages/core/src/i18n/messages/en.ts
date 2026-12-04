@@ -41,6 +41,19 @@ export const enMessages = {
     interrupted:
       "Sign-in was interrupted or expired. Please try signing in again.",
   },
+  account: {
+    menuAria: "Account menu",
+    privacyPolicy: "Privacy Policy",
+    support: "Support & FAQ",
+    deleteAccount: "Delete account",
+    deleteConfirmTitle: "Delete account permanently?",
+    deleteConfirmBody:
+      "This permanently removes your account, meditation history, saved tracks, playlists, and presets. This action cannot be undone.",
+    confirmDelete: "Delete permanently",
+    deleting: "Deleting...",
+    reconnectToDelete: "Reconnect to delete account",
+    deleteFailed: "Could not delete your account. Please try again.",
+  },
   pullToRefresh: {
     pull: "Pull to refresh",
     release: "Release to refresh",

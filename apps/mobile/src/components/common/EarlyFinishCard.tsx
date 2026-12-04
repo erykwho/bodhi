@@ -51,7 +51,12 @@ export function EarlyFinishCard({
                 onPress={onSave}
                 style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
               >
-                <Text style={styles.primaryBtnText}>
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: colors.accentForeground },
+                  ]}
+                >
                   {m.timer.saveSession}
                 </Text>
               </Pressable>
@@ -83,7 +88,10 @@ export function EarlyFinishCard({
                 style={
                   canSave
                     ? [styles.ghostBtnText, { color: colors.foregroundMuted }]
-                    : styles.primaryBtnText
+                    : [
+                        styles.primaryBtnText,
+                        { color: colors.accentForeground },
+                      ]
                 }
               >
                 {m.timer.keepPracticing}
@@ -132,7 +140,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   primaryBtnText: {
-    color: "#ffffff",
     fontSize: 15,
     fontWeight: "600",
   },

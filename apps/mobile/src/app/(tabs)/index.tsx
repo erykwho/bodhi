@@ -587,7 +587,11 @@ export default function TimerTabScreen() {
                       <Text
                         style={[
                           styles.durationText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foreground,
+                          },
                         ]}
                       >
                         {mins}m
@@ -605,8 +609,17 @@ export default function TimerTabScreen() {
                   onPress={handleBegin}
                   style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
                 >
-                  <Play size={18} color="#ffffff" fill="#ffffff" />
-                  <Text style={styles.primaryBtnText}>
+                  <Play
+                    size={18}
+                    color={colors.accentForeground}
+                    fill={colors.accentForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {m.timer.beginSession}
                   </Text>
                 </Pressable>
@@ -684,7 +697,14 @@ export default function TimerTabScreen() {
                           { backgroundColor: colors.accent },
                         ]}
                       >
-                        <Text style={styles.saveConfirmText}>Save</Text>
+                        <Text
+                          style={[
+                            styles.saveConfirmText,
+                            { color: colors.accentForeground },
+                          ]}
+                        >
+                          Save
+                        </Text>
                       </Pressable>
                     </View>
                   ) : null}
@@ -778,8 +798,15 @@ export default function TimerTabScreen() {
                 }}
                 style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
               >
-                <Home size={18} color="#ffffff" />
-                <Text style={styles.primaryBtnText}>{m.timer.backToHome}</Text>
+                <Home size={18} color={colors.accentForeground} />
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: colors.accentForeground },
+                  ]}
+                >
+                  {m.timer.backToHome}
+                </Text>
               </Pressable>
             ) : (
               <View style={styles.activeActions}>
@@ -792,11 +819,20 @@ export default function TimerTabScreen() {
                     ]}
                   >
                     {phase === "running" ? (
-                      <Pause size={18} color="#ffffff" />
+                      <Pause size={18} color={colors.accentForeground} />
                     ) : (
-                      <Play size={18} color="#ffffff" fill="#ffffff" />
+                      <Play
+                        size={18}
+                        color={colors.accentForeground}
+                        fill={colors.accentForeground}
+                      />
                     )}
-                    <Text style={styles.primaryBtnText}>
+                    <Text
+                      style={[
+                        styles.primaryBtnText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
                       {phase === "running" ? m.timer.pause : m.timer.resume}
                     </Text>
                   </Pressable>
@@ -943,7 +979,7 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     borderRadius: BODHI_RADIUS.full,
   },
-  primaryBtnText: { color: "#ffffff", fontSize: 16, fontWeight: "600" },
+  primaryBtnText: { fontSize: 16, fontWeight: "600" },
   soundBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -993,7 +1029,7 @@ const styles = StyleSheet.create({
     borderRadius: BODHI_RADIUS.full,
     justifyContent: "center",
   },
-  saveConfirmText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  saveConfirmText: { fontSize: 13, fontWeight: "600" },
   presetScroll: { gap: 8, paddingVertical: 2 },
   presetChip: {
     flexDirection: "row",

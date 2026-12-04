@@ -80,16 +80,7 @@ export async function getOptionalSessionUser(): Promise<SessionUserSummary | nul
       select: { id: true, email: true, name: true, image: true },
     });
 
-    if (dbUser) return dbUser;
-
-    return await prisma.user.create({
-      data: {
-        email,
-        name: session?.user?.name ?? null,
-        image: session?.user?.image ?? null,
-      },
-      select: { id: true, email: true, name: true, image: true },
-    });
+    return dbUser ?? null;
   } catch {
     return null;
   }
@@ -143,18 +134,12 @@ export async function requireUser() {
     throw new Error("UNAUTHORIZED");
   }
 
-  let dbUser = await prisma.user.findUnique({
+  const dbUser = await prisma.user.findUnique({
     where: { email },
   });
 
   if (!dbUser) {
-    dbUser = await prisma.user.create({
-      data: {
-        email,
-        name: session?.user?.name ?? null,
-        image: session?.user?.image ?? null,
-      },
-    });
+    throw new Error("UNAUTHORIZED");
   }
 
   return dbUser;

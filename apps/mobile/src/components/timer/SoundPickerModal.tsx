@@ -126,7 +126,7 @@ export function SoundPickerModal({
                     <Text
                       style={[
                         styles.chipText,
-                        { color: active ? "#ffffff" : colors.foreground },
+                        { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
                       {sec === 0 ? "Off" : `${sec}s`}
@@ -166,7 +166,7 @@ export function SoundPickerModal({
                     <Text
                       style={[
                         styles.chipText,
-                        { color: active ? "#ffffff" : colors.foreground },
+                        { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
                       {bell.name}
@@ -203,7 +203,7 @@ export function SoundPickerModal({
                     <Text
                       style={[
                         styles.chipText,
-                        { color: active ? "#ffffff" : colors.foreground },
+                        { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
                       {bell.name}
@@ -239,7 +239,7 @@ export function SoundPickerModal({
                       <Text
                         style={[
                           styles.chipText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          { color: active ? colors.accentForeground : colors.foreground },
                         ]}
                       >
                         {count}×
@@ -282,7 +282,7 @@ export function SoundPickerModal({
                       <Text
                         style={[
                           styles.chipText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          { color: active ? colors.accentForeground : colors.foreground },
                         ]}
                       >
                         {Math.round(vol * 100)}%
@@ -332,7 +332,7 @@ export function SoundPickerModal({
                       <Text
                         style={[
                           styles.chipText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          { color: active ? colors.accentForeground : colors.foreground },
                         ]}
                       >
                         Every {mins}m
@@ -368,7 +368,7 @@ export function SoundPickerModal({
                     <Text
                       style={[
                         styles.chipText,
-                        { color: active ? "#ffffff" : colors.foreground },
+                        { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
                       {sound.name}
@@ -407,7 +407,7 @@ export function SoundPickerModal({
                         <Text
                           style={[
                             styles.chipText,
-                            { color: active ? "#ffffff" : colors.foreground },
+                            { color: active ? colors.accentForeground : colors.foreground },
                           ]}
                         >
                           {Math.round(vol * 100)}%

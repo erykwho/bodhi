@@ -240,9 +240,12 @@ export function PlaylistImportModal({
               ]}
             >
               {resolving ? (
-                <ActivityIndicator color="#ffffff" size="small" />
+                <ActivityIndicator
+                  color={colors.accentForeground}
+                  size="small"
+                />
               ) : (
-                <Download size={16} color="#ffffff" />
+                <Download size={16} color={colors.accentForeground} />
               )}
             </Pressable>
           </View>
@@ -470,7 +473,9 @@ export function PlaylistImportModal({
                           },
                         ]}
                       >
-                        {checked ? <Check size={12} color="#ffffff" /> : null}
+                        {checked ? (
+                          <Check size={12} color={colors.accentForeground} />
+                        ) : null}
                       </View>
                       <View style={styles.trackMeta}>
                         <Text
@@ -508,9 +513,17 @@ export function PlaylistImportModal({
                 ]}
               >
                 {importing ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Text style={styles.submitBtnText}>
+                  <Text
+                    style={[
+                      styles.submitBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {mode === "new"
                       ? m.guided.playlists.importConfirmNew(selectedCount)
                       : m.guided.playlists.importConfirmExisting(selectedCount)}
@@ -635,5 +648,5 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: "center",
   },
-  submitBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  submitBtnText: { fontSize: 14, fontWeight: "600" },
 });

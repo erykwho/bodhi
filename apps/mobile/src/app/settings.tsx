@@ -27,10 +27,7 @@ import { LOCALE_META, SUPPORTED_LOCALES } from "@bodhi/core/i18n";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import { API_BASE_URL } from "../platform/api";
 import { triggerSelectionHaptic } from "../platform/haptics";
-import {
-  getHealthBridgeStatus,
-  setHealthSyncPreference,
-} from "../platform/health";
+import { getHealthBridgeStatus } from "../platform/health";
 import { syncPracticeReminders } from "../platform/reminders";
 import {
   readReminderPreferences,
@@ -54,9 +51,7 @@ export default function SettingsScreen() {
   const [reminders, setReminders] = useState<ReminderPreferences>(() =>
     readReminderPreferences()
   );
-  const [healthStatus, setHealthStatus] = useState(() =>
-    getHealthBridgeStatus()
-  );
+  const healthStatus = getHealthBridgeStatus();
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -141,11 +136,6 @@ export default function SettingsScreen() {
     void updateReminders({ ...reminders, weekdays: nextDays });
   };
 
-  const toggleHealthSync = async (enabled: boolean) => {
-    triggerSelectionHaptic();
-    const updated = await setHealthSyncPreference(enabled);
-    setHealthStatus(updated);
-  };
 
   const formattedTime = `${String(reminders.hour).padStart(2, "0")}:${String(
     reminders.minute
@@ -265,8 +255,13 @@ export default function SettingsScreen() {
                       },
                     ]}
                   >
-                    <LogIn size={16} color="#ffffff" />
-                    <Text style={styles.googleButtonText}>
+                    <LogIn size={16} color={colors.accentForeground} />
+                    <Text
+                      style={[
+                        styles.googleButtonText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
                       Continue with Google
                     </Text>
                   </Pressable>
@@ -349,7 +344,11 @@ export default function SettingsScreen() {
                       <Text
                         style={[
                           styles.weekdayText,
-                          { color: active ? "#ffffff" : colors.foregroundMuted },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foregroundMuted,
+                          },
                         ]}
                       >
                         {label}
@@ -362,8 +361,8 @@ export default function SettingsScreen() {
           ) : null}
         </View>
 
-        {/* Mindful Minutes Health Integration */}
-        {healthStatus.supported ? (
+        {/* Mindful Minutes Health Integration (Planned) */}
+        {Platform.OS === "ios" || Platform.OS === "android" ? (
           <View
             style={[
               styles.card,
@@ -379,15 +378,29 @@ export default function SettingsScreen() {
                   {healthStatus.platformName}
                 </Text>
               </View>
-              <Switch
-                value={healthStatus.enabled}
-                onValueChange={(val) => void toggleHealthSync(val)}
-                trackColor={{ false: colors.surfaceMuted, true: colors.accent }}
-              />
+              <View
+                style={[
+                  styles.comingSoonBadge,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.comingSoonText,
+                    { color: colors.foregroundMuted },
+                  ]}
+                >
+                  Coming soon
+                </Text>
+              </View>
             </View>
             <Text style={[styles.helperText, { color: colors.foregroundMuted }]}>
-              Automatically record completed meditation and breathing sessions
-              as Mindful Minutes.
+              Mindful Minutes integration with {healthStatus.platformName} is
+              planned for a future release. Bodhi does not currently read from
+              or write to {healthStatus.platformName}.
             </Text>
           </View>
         ) : null}
@@ -424,7 +437,11 @@ export default function SettingsScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      { color: selected ? "#ffffff" : colors.foreground },
+                      {
+                        color: selected
+                          ? colors.accentForeground
+                          : colors.foreground,
+                      },
                     ]}
                   >
                     {opt.charAt(0).toUpperCase() + opt.slice(1)}
@@ -464,7 +481,11 @@ export default function SettingsScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      { color: selected ? "#ffffff" : colors.foreground },
+                      {
+                        color: selected
+                          ? colors.accentForeground
+                          : colors.foreground,
+                      },
                     ]}
                   >
                     {LOCALE_META[code].nativeLabel}
@@ -576,8 +597,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   googleButtonText: {
-    color: "#ffffff",
     fontSize: 15,
+    fontWeight: "600",
+  },
+  comingSoonBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+  },
+  comingSoonText: {
+    fontSize: 11,
     fontWeight: "600",
   },
   rowBetween: {

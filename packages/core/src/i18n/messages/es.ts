@@ -40,6 +40,19 @@ export const esMessages: Messages = {
     interrupted:
       "El inicio de sesión se interrumpió o expiró. Intenta iniciar sesión de nuevo.",
   },
+  account: {
+    menuAria: "Menú de cuenta",
+    privacyPolicy: "Política de Privacidad",
+    support: "Soporte y preguntas frecuentes",
+    deleteAccount: "Eliminar cuenta",
+    deleteConfirmTitle: "¿Eliminar cuenta permanentemente?",
+    deleteConfirmBody:
+      "Esto elimina permanentemente tu cuenta, historial de meditación, pistas guardadas, playlists y presets. Esta acción no se puede deshacer.",
+    confirmDelete: "Eliminar permanentemente",
+    deleting: "Eliminando...",
+    reconnectToDelete: "Reconéctate para eliminar la cuenta",
+    deleteFailed: "No se pudo eliminar tu cuenta. Inténtalo de nuevo.",
+  },
   pullToRefresh: {
     pull: "Desliza para actualizar",
     release: "Suelta para actualizar",

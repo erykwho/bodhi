@@ -11,6 +11,7 @@ const { auth } = NextAuth(authConfig);
 function isProtectedApiPath(pathname: string): boolean {
   return (
     pathname.startsWith("/api/tracks") ||
+    pathname.startsWith("/api/playlists") ||
     pathname.startsWith("/api/sessions") ||
     pathname.startsWith("/api/presets") ||
     pathname.startsWith("/api/account") ||

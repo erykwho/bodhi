@@ -1,5 +1,5 @@
 import { useKeepAwake } from "expo-keep-awake";
-import { EyeOff, Pause, Play, Square } from "lucide-react-native";
+import { AlertTriangle, EyeOff, Pause, Play, Square } from "lucide-react-native";
 import React, {
   useCallback,
   useEffect,
@@ -551,7 +551,11 @@ export function BreathingView({
                       <Text
                         style={[
                           styles.chipText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foreground,
+                          },
                         ]}
                       >
                         {id === "box"
@@ -625,7 +629,11 @@ export function BreathingView({
                       <Text
                         style={[
                           styles.chipText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foreground,
+                          },
                         ]}
                       >
                         {r}R
@@ -701,6 +709,30 @@ export function BreathingView({
                   );
                 })}
               </View>
+
+              <View
+                style={[
+                  styles.safetyCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <View style={styles.safetyHeader}>
+                  <AlertTriangle size={14} color={colors.warmAmber} />
+                  <Text
+                    style={[styles.safetyTitle, { color: colors.foreground }]}
+                  >
+                    {m.breathing.safetyNoticeTitle}
+                  </Text>
+                </View>
+                <Text
+                  style={[styles.safetyBody, { color: colors.foregroundMuted }]}
+                >
+                  {m.breathing.safetyNoticeBody}
+                </Text>
+              </View>
             </>
           )}
 
@@ -750,8 +782,14 @@ export function BreathingView({
           onPress={startSession}
           style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
         >
-          <Play size={18} color="#ffffff" fill="#ffffff" />
-          <Text style={styles.primaryBtnText}>
+          <Play
+            size={18}
+            color={colors.accentForeground}
+            fill={colors.accentForeground}
+          />
+          <Text
+            style={[styles.primaryBtnText, { color: colors.accentForeground }]}
+          >
             {isRetention ? m.breathing.beginRetention : m.breathing.beginBreathing}
           </Text>
         </Pressable>
@@ -764,7 +802,12 @@ export function BreathingView({
             }}
             style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
           >
-            <Text style={styles.primaryBtnText}>
+            <Text
+              style={[
+                styles.primaryBtnText,
+                { color: colors.accentForeground },
+              ]}
+            >
               {m.breathing.continueToOpenMeditation}
             </Text>
           </Pressable>
@@ -784,11 +827,20 @@ export function BreathingView({
             style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
           >
             {status === "running" ? (
-              <Pause size={18} color="#ffffff" />
+              <Pause size={18} color={colors.accentForeground} />
             ) : (
-              <Play size={18} color="#ffffff" fill="#ffffff" />
+              <Play
+                size={18}
+                color={colors.accentForeground}
+                fill={colors.accentForeground}
+              />
             )}
-            <Text style={styles.primaryBtnText}>
+            <Text
+              style={[
+                styles.primaryBtnText,
+                { color: colors.accentForeground },
+              ]}
+            >
               {status === "running" ? m.timer.pause : m.timer.resume}
             </Text>
           </Pressable>
@@ -908,8 +960,29 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     borderRadius: BODHI_RADIUS.full,
   },
+  safetyCard: {
+    width: "100%",
+    maxWidth: 340,
+    borderRadius: BODHI_RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  safetyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  safetyTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  safetyBody: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
   primaryBtnText: {
-    color: "#ffffff",
     fontSize: 16,
     fontWeight: "600",
   },

@@ -705,9 +705,19 @@ export default function GuidedTracksScreen() {
                 ]}
               >
                 {savingMeta ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Text style={styles.saveBtnText}>{m.common.save}</Text>
+                  <Text
+                    style={[
+                      styles.saveBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
+                    {m.common.save}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -752,8 +762,14 @@ export default function GuidedTracksScreen() {
                 },
               ]}
             >
-              <Play size={14} color="#ffffff" fill="#ffffff" />
-              <Text style={styles.playSeqText}>
+              <Play
+                size={14}
+                color={colors.accentForeground}
+                fill={colors.accentForeground}
+              />
+              <Text
+                style={[styles.playSeqText, { color: colors.accentForeground }]}
+              >
                 {m.guided.playlists.playFromStart}
               </Text>
             </Pressable>
@@ -895,7 +911,9 @@ export default function GuidedTracksScreen() {
                           },
                         ]}
                       >
-                        {selected ? <Check size={12} color="#ffffff" /> : null}
+                        {selected ? (
+                          <Check size={12} color={colors.accentForeground} />
+                        ) : null}
                       </View>
                       <Text
                         style={[styles.pickerTrackText, { color: colors.foreground }]}
@@ -921,9 +939,17 @@ export default function GuidedTracksScreen() {
                   ]}
                 >
                   {addingLibraryTracks ? (
-                    <ActivityIndicator color="#ffffff" size="small" />
+                    <ActivityIndicator
+                      color={colors.accentForeground}
+                      size="small"
+                    />
                   ) : (
-                    <Text style={styles.saveBtnText}>
+                    <Text
+                      style={[
+                        styles.saveBtnText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
                       {m.guided.playlists.addSelectedTracks(
                         selectedLibraryIds.size
                       )}
@@ -1151,7 +1177,9 @@ export default function GuidedTracksScreen() {
             onPress={() => router.push("/settings")}
             style={[styles.ctaBtn, { backgroundColor: colors.accent }]}
           >
-            <Text style={styles.ctaBtnText}>{m.common.signIn}</Text>
+            <Text style={[styles.ctaBtnText, { color: colors.accentForeground }]}>
+              {m.common.signIn}
+            </Text>
           </Pressable>
         </View>
       ) : subMode === "playlists" && openPlaylist ? (
@@ -1199,11 +1227,16 @@ export default function GuidedTracksScreen() {
                 style={[styles.playSeqBtn, { backgroundColor: colors.accent }]}
               >
                 {showCreatePlaylist ? (
-                  <X size={14} color="#ffffff" />
+                  <X size={14} color={colors.accentForeground} />
                 ) : (
-                  <Plus size={14} color="#ffffff" />
+                  <Plus size={14} color={colors.accentForeground} />
                 )}
-                <Text style={styles.playSeqText}>
+                <Text
+                  style={[
+                    styles.playSeqText,
+                    { color: colors.accentForeground },
+                  ]}
+                >
                   {showCreatePlaylist
                     ? m.common.cancel
                     : m.guided.playlists.newPlaylist}
@@ -1262,9 +1295,17 @@ export default function GuidedTracksScreen() {
                 ]}
               >
                 {creatingPlaylist ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Text style={styles.saveBtnText}>
+                  <Text
+                    style={[
+                      styles.saveBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {m.guided.playlists.createPlaylist}
                   </Text>
                 )}
@@ -1380,7 +1421,11 @@ export default function GuidedTracksScreen() {
                             { backgroundColor: colors.accent },
                           ]}
                         >
-                          <Play size={14} color="#ffffff" fill="#ffffff" />
+                          <Play
+                            size={14}
+                            color={colors.accentForeground}
+                            fill={colors.accentForeground}
+                          />
                         </Pressable>
                       ) : null}
                     </View>
@@ -1437,7 +1482,11 @@ export default function GuidedTracksScreen() {
                     <Text
                       style={[
                         styles.filterText,
-                        { color: active ? "#ffffff" : colors.foregroundMuted },
+                        {
+                          color: active
+                            ? colors.accentForeground
+                            : colors.foregroundMuted,
+                        },
                       ]}
                     >
                       {item.label}
@@ -1453,7 +1502,7 @@ export default function GuidedTracksScreen() {
                 style={[styles.addBtn, { backgroundColor: colors.accent }]}
                 accessibilityLabel={m.guided.addTrack}
               >
-                <Plus size={18} color="#ffffff" />
+                <Plus size={18} color={colors.accentForeground} />
               </Pressable>
             ) : null}
           </View>
@@ -1513,7 +1562,12 @@ export default function GuidedTracksScreen() {
                       { backgroundColor: colors.accent },
                     ]}
                   >
-                    <Text style={styles.importHintBtnText}>
+                    <Text
+                      style={[
+                        styles.importHintBtnText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
                       {m.guided.importDetectedPlaylist}
                     </Text>
                   </Pressable>
@@ -1546,9 +1600,19 @@ export default function GuidedTracksScreen() {
                 ]}
               >
                 {adding ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Text style={styles.saveBtnText}>{m.guided.saveTrack}</Text>
+                  <Text
+                    style={[
+                      styles.saveBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
+                    {m.guided.saveTrack}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -1828,7 +1892,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: BODHI_RADIUS.full,
   },
-  ctaBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  ctaBtnText: { fontSize: 14, fontWeight: "600" },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1862,7 +1926,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: BODHI_RADIUS.full,
   },
-  playSeqText: { color: "#ffffff", fontSize: 12, fontWeight: "600" },
+  playSeqText: { fontSize: 12, fontWeight: "600" },
   actionChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -1902,13 +1966,13 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: BODHI_RADIUS.full,
   },
-  importHintBtnText: { color: "#ffffff", fontSize: 11, fontWeight: "600" },
+  importHintBtnText: { fontSize: 11, fontWeight: "600" },
   saveBtn: {
     borderRadius: BODHI_RADIUS.full,
     paddingVertical: 12,
     alignItems: "center",
   },
-  saveBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  saveBtnText: { fontSize: 14, fontWeight: "600" },
   emptyList: { paddingVertical: 40, alignItems: "center", gap: 8 },
   list: { gap: 10 },
   trackCard: {

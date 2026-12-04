@@ -279,7 +279,7 @@ describe("Mobile Auth, Bootstrap & Account Deletion APIs", () => {
       expect(prismaMock.user.delete).not.toHaveBeenCalled();
     });
 
-    it("deletes strictly the authenticated user record", async () => {
+    it("deletes strictly the authenticated user record and clears auth cookies with matching attributes", async () => {
       prismaMock.user.delete.mockResolvedValue(USER_A);
 
       const res = await ACCOUNT_DELETE();
@@ -288,6 +288,34 @@ describe("Mobile Auth, Bootstrap & Account Deletion APIs", () => {
       expect(prismaMock.user.delete).toHaveBeenCalledWith({
         where: { id: "user-a" },
       });
+
+      const secureNames = [
+        "__Secure-authjs.session-token",
+        "__Secure-next-auth.session-token",
+      ];
+      const plainNames = ["authjs.session-token", "next-auth.session-token"];
+
+      for (const name of secureNames) {
+        const cookie = res.cookies.get(name);
+        expect(cookie).toBeDefined();
+        expect(cookie?.value).toBe("");
+        expect(cookie?.maxAge).toBe(0);
+        expect(cookie?.path).toBe("/");
+        expect(cookie?.httpOnly).toBe(true);
+        expect(cookie?.sameSite).toBe("lax");
+        expect(cookie?.secure).toBe(true);
+      }
+
+      for (const name of plainNames) {
+        const cookie = res.cookies.get(name);
+        expect(cookie).toBeDefined();
+        expect(cookie?.value).toBe("");
+        expect(cookie?.maxAge).toBe(0);
+        expect(cookie?.path).toBe("/");
+        expect(cookie?.httpOnly).toBe(true);
+        expect(cookie?.sameSite).toBe("lax");
+        expect(cookie?.secure).toBe(false);
+      }
     });
   });
 });

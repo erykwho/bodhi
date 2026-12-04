@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import { readHealthSyncEnabled, writeHealthSyncEnabled } from "./storage";
+import { writeHealthSyncEnabled } from "./storage";
 
 export interface MindfulSessionRecord {
   startedAt: string;
@@ -14,9 +14,9 @@ export interface HealthBridgeStatus {
 }
 
 /**
- * Reports whether the current platform supports Mindful Minutes integration.
- * Native HealthKit / Health Connect write bindings are activated in custom EAS
- * Development / Production builds once the respective entitlements are enabled.
+ * Reports whether native Mindful Minutes integration is currently active.
+ * Native HealthKit / Health Connect bindings are planned for a future release,
+ * so this truthfully reports `supported: false` and `enabled: false`.
  */
 export function getHealthBridgeStatus(): HealthBridgeStatus {
   const platformName =
@@ -27,30 +27,26 @@ export function getHealthBridgeStatus(): HealthBridgeStatus {
         : "Health";
 
   return {
-    supported: Platform.OS === "ios" || Platform.OS === "android",
+    supported: false,
     platformName,
-    enabled: readHealthSyncEnabled(),
+    enabled: false,
   };
 }
 
 export async function setHealthSyncPreference(
-  enabled: boolean
+  _enabled: boolean
 ): Promise<HealthBridgeStatus> {
-  writeHealthSyncEnabled(enabled);
+  writeHealthSyncEnabled(false);
   return getHealthBridgeStatus();
 }
 
 /**
- * Records a completed meditation or breathing session to Apple Health
- * (Mindful Minutes) or Android Health Connect when opted in by the user.
+ * Mindful Minutes export is not yet active; always returns false without
+ * reading from or writing to Apple Health / Health Connect.
  */
 export async function recordMindfulSessionIfEnabled(
-  session: MindfulSessionRecord
+  _session: MindfulSessionRecord
 ): Promise<boolean> {
-  if (!readHealthSyncEnabled()) return false;
-  if (session.actualDurationSec < 10) return false;
-
-  // Placeholder hook for native HealthKit / Health Connect writer in EAS custom dev builds.
-  // Keeps app startup and Expo Go / simulator sessions 100% crash-free.
-  return true;
+  void _session;
+  return false;
 }

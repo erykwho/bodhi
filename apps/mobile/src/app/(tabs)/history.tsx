@@ -185,7 +185,9 @@ export default function MeditationHistoryScreen() {
             onPress={() => router.push("/settings")}
             style={[styles.ctaBtn, { backgroundColor: colors.accent }]}
           >
-            <Text style={styles.ctaBtnText}>{m.common.signIn}</Text>
+            <Text style={[styles.ctaBtnText, { color: colors.accentForeground }]}>
+              {m.common.signIn}
+            </Text>
           </Pressable>
         </View>
       ) : (
@@ -248,8 +250,15 @@ export default function MeditationHistoryScreen() {
                   { backgroundColor: colors.accent },
                 ]}
               >
-                <Plus size={14} color="#ffffff" />
-                <Text style={styles.smallActionTextWhite}>Log</Text>
+                <Plus size={14} color={colors.accentForeground} />
+                <Text
+                  style={[
+                    styles.smallActionTextWhite,
+                    { color: colors.accentForeground },
+                  ]}
+                >
+                  Log
+                </Text>
               </Pressable>
 
               <Pressable
@@ -394,7 +403,7 @@ export default function MeditationHistoryScreen() {
                         {
                           color:
                             day.intensity === 3
-                              ? "#ffffff"
+                              ? colors.accentForeground
                               : day.isFuture
                                 ? colors.foregroundMuted
                                 : colors.foreground,
@@ -571,7 +580,11 @@ export default function MeditationHistoryScreen() {
                 onPress={() => void handleManualLog()}
                 style={[styles.modalBtn, { backgroundColor: colors.accent }]}
               >
-                <Text style={{ color: "#ffffff", fontWeight: "600" }}>Save</Text>
+                <Text
+                  style={{ color: colors.accentForeground, fontWeight: "600" }}
+                >
+                  Save
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -605,7 +618,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: BODHI_RADIUS.full,
   },
-  ctaBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  ctaBtnText: { fontSize: 14, fontWeight: "600" },
   controlsRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -632,7 +645,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: BODHI_RADIUS.full,
   },
-  smallActionTextWhite: { color: "#ffffff", fontSize: 12, fontWeight: "600" },
+  smallActionTextWhite: { fontSize: 12, fontWeight: "600" },
   iconAction: {
     width: 34,
     height: 34,

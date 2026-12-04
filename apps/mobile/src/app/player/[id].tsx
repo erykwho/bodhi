@@ -617,7 +617,13 @@ export default function GuidedSessionPlayerScreen() {
                   }}
                   style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
                 >
-                  <Text style={styles.primaryBtnText} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {nextTrack
                       ? m.guided.player.nextTrackWithTitle(nextTrack.title)
                       : m.guided.player.nextTrack}
@@ -712,9 +718,13 @@ export default function GuidedSessionPlayerScreen() {
               style={[styles.playCircle, { backgroundColor: colors.accent }]}
             >
               {playerStatus.playing ? (
-                <Pause size={28} color="#ffffff" />
+                <Pause size={28} color={colors.accentForeground} />
               ) : (
-                <Play size={28} color="#ffffff" fill="#ffffff" />
+                <Play
+                  size={28}
+                  color={colors.accentForeground}
+                  fill={colors.accentForeground}
+                />
               )}
             </Pressable>
           </View>
@@ -744,7 +754,12 @@ export default function GuidedSessionPlayerScreen() {
                 }}
                 style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
               >
-                <Text style={styles.primaryBtnText}>
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: colors.accentForeground },
+                  ]}
+                >
                   {companionPaused ? m.timer.resume : m.timer.pause}
                 </Text>
               </Pressable>
@@ -1029,7 +1044,7 @@ const styles = StyleSheet.create({
     borderRadius: BODHI_RADIUS.full,
     alignItems: "center",
   },
-  primaryBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  primaryBtnText: { fontSize: 14, fontWeight: "600" },
   secondaryBtn: {
     paddingVertical: 12,
     paddingHorizontal: 16,

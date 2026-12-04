@@ -175,7 +175,7 @@ export function AddToPlaylistModal({
                     {isBusy ? (
                       <ActivityIndicator size="small" color={colors.accent} />
                     ) : isIn ? (
-                      <Check size={12} color="#ffffff" />
+                      <Check size={12} color={colors.accentForeground} />
                     ) : null}
                   </View>
                 </Pressable>
@@ -215,9 +215,12 @@ export function AddToPlaylistModal({
                 ]}
               >
                 {creating ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Plus size={16} color="#ffffff" />
+                  <Plus size={16} color={colors.accentForeground} />
                 )}
               </Pressable>
             </View>

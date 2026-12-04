@@ -40,6 +40,19 @@ export const ptBrMessages: Messages = {
     interrupted:
       "O login foi interrompido ou expirou. Tente entrar novamente.",
   },
+  account: {
+    menuAria: "Menu da conta",
+    privacyPolicy: "Política de Privacidade",
+    support: "Suporte e FAQ",
+    deleteAccount: "Excluir conta",
+    deleteConfirmTitle: "Excluir conta permanentemente?",
+    deleteConfirmBody:
+      "Isso remove permanentemente sua conta, histórico de meditação, faixas salvas, playlists e presets. Esta ação não pode ser desfeita.",
+    confirmDelete: "Excluir permanentemente",
+    deleting: "Excluindo...",
+    reconnectToDelete: "Reconecte-se para excluir a conta",
+    deleteFailed: "Não foi possível excluir sua conta. Tente novamente.",
+  },
   pullToRefresh: {
     pull: "Puxe para atualizar",
     release: "Solte para atualizar",

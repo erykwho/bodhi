@@ -1,15 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
+  ChevronDown,
   Headphones,
+  HelpCircle,
+  Loader2,
   LogIn,
   LogOut,
   Moon,
   RefreshCw,
+  Shield,
   Sun,
   Timer,
+  Trash2,
   WifiOff,
   X,
 } from "lucide-react";
@@ -41,11 +47,15 @@ import type { MeditationSessionItem } from "@/lib/history/types";
 import {
   cacheGuidedPlaylists,
   cacheGuidedTrackList,
+  OFFLINE_GUIDED_AUDIO_CACHE_NAME,
+  OFFLINE_GUIDED_STORAGE_KEY,
 } from "@/lib/offline/audio-cache";
 import {
   drainPendingSessionQueue,
+  HISTORY_CACHE_KEY_PREFIX,
   isPendingSessionId,
   mergeSessionsWithPending,
+  PENDING_STORAGE_KEY_PREFIX,
   readCachedHistory,
   readPendingSessions,
   removePendingSession,
@@ -54,10 +64,12 @@ import {
 import { useOnlineStatus } from "@/lib/offline/use-network-status";
 import { getTimerPreferencesSnapshot } from "@/lib/timer/preferences";
 import {
+  LOCAL_PRESETS_STORAGE_KEY,
   readLocalPresets,
   writeLocalPresets,
   type TimerPresetItem,
 } from "@/lib/timer/presets";
+import { GUIDED_AUTO_ADVANCE_STORAGE_KEY } from "@/lib/tracks/playlists";
 import { sortTracksWithFavoritesFirst } from "@/lib/tracks/reorder";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 
@@ -121,11 +133,20 @@ function BodhiShellContent({
   const [presets, setPresets] = useState<TimerPresetItem[]>(initialPresets);
   const [sessions, setSessions] =
     useState<MeditationSessionItem[]>(initialSessions);
+  const [accountMenuOpen, setAccountMenuOpen] = useState<boolean>(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] =
+    useState<boolean>(false);
+  const [deletingAccount, setDeletingAccount] = useState<boolean>(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(
+    null
+  );
 
   const syncingRef = useRef<boolean>(false);
   const mountedRef = useRef<boolean>(true);
   const activeUserIdRef = useRef<string | null>(userId);
   const isOnlineRef = useRef<boolean>(isOnline);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -141,6 +162,92 @@ function BodhiShellContent({
   useEffect(() => {
     isOnlineRef.current = isOnline;
   }, [isOnline]);
+
+  const closeAccountMenu = useCallback(() => {
+    setAccountMenuOpen(false);
+    setConfirmDeleteAccount(false);
+    setDeleteAccountError(null);
+  }, []);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (deletingAccount) return;
+      if (
+        accountMenuRef.current &&
+        !accountMenuRef.current.contains(event.target as Node)
+      ) {
+        closeAccountMenu();
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deletingAccount) {
+        closeAccountMenu();
+        accountButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [accountMenuOpen, closeAccountMenu, deletingAccount]);
+
+  const handleConfirmDeleteAccount = useCallback(async () => {
+    if (!userId || deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+
+    let deleted = false;
+    try {
+      const res = await fetch("/api/account", { method: "DELETE" });
+      if (!res.ok) {
+        let message = m.account.deleteFailed;
+        try {
+          const data = (await res.json()) as { error?: unknown };
+          if (typeof data.error === "string" && data.error.trim()) {
+            message = data.error;
+          }
+        } catch {
+          // Ignore non-JSON error bodies
+        }
+        setDeleteAccountError(message);
+        setDeletingAccount(false);
+        return;
+      }
+      deleted = true;
+    } catch {
+      setDeleteAccountError(m.account.deleteFailed);
+      setDeletingAccount(false);
+      return;
+    }
+
+    if (!deleted) return;
+
+    try {
+      window.localStorage.removeItem(`${HISTORY_CACHE_KEY_PREFIX}${userId}`);
+      window.localStorage.removeItem(`${PENDING_STORAGE_KEY_PREFIX}${userId}`);
+      window.localStorage.removeItem(OFFLINE_GUIDED_STORAGE_KEY);
+      window.localStorage.removeItem(LOCAL_PRESETS_STORAGE_KEY);
+      window.localStorage.removeItem(GUIDED_AUTO_ADVANCE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+
+    try {
+      if ("caches" in window && typeof window.caches?.delete === "function") {
+        await window.caches.delete(OFFLINE_GUIDED_AUDIO_CACHE_NAME);
+      }
+    } catch {
+      // Ignore Cache Storage errors
+    }
+
+    await signOutUser();
+  }, [deletingAccount, m.account.deleteFailed, userId]);
 
   const selectTab = useCallback(
     (nextTab: AppTab, swipeTransition?: "slide-from-left" | "slide-from-right") => {
@@ -399,16 +506,22 @@ function BodhiShellContent({
 
           <div className="flex items-center gap-2">
             {user ? (
-              <form action={signOutUser}>
+              <div ref={accountMenuRef} className="relative">
                 <button
-                  type="submit"
-                  disabled={!isOnline}
-                  title={
-                    isOnline
-                      ? `${m.common.signOut} (${user.email})`
-                      : m.common.reconnectToSignOut
-                  }
-                  className="inline-flex h-9 items-center gap-2 rounded-full border border-black/6 bg-[var(--surface)] pr-3 pl-1.5 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)] disabled:opacity-50 dark:border-white/10"
+                  ref={accountButtonRef}
+                  type="button"
+                  onClick={() => {
+                    if (accountMenuOpen) {
+                      if (!deletingAccount) closeAccountMenu();
+                    } else {
+                      setAccountMenuOpen(true);
+                    }
+                  }}
+                  aria-label={m.account.menuAria}
+                  aria-haspopup="menu"
+                  aria-expanded={accountMenuOpen}
+                  title={user.name ?? user.email}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/6 bg-[var(--surface)] pr-2.5 pl-1.5 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)] dark:border-white/10"
                 >
                   {user.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -423,9 +536,138 @@ function BodhiShellContent({
                       {userInitial}
                     </span>
                   )}
-                  <LogOut className="h-3.5 w-3.5" />
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      accountMenuOpen ? "rotate-180" : ""
+                    }`}
+                  />
                 </button>
-              </form>
+
+                {accountMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label={m.account.menuAria}
+                    className="absolute top-full right-0 z-40 mt-2 w-64 rounded-2xl border border-black/8 bg-[var(--surface)] p-2 shadow-lg dark:border-white/12"
+                  >
+                    <div className="border-b border-black/6 px-2.5 pt-1 pb-2.5 dark:border-white/10">
+                      {user.name && (
+                        <p className="truncate text-xs font-semibold text-[var(--foreground)]">
+                          {user.name}
+                        </p>
+                      )}
+                      <p className="truncate text-[11px] text-[var(--foreground-muted)]">
+                        {user.email}
+                      </p>
+                    </div>
+
+                    <div className="py-1">
+                      <Link
+                        href="/privacy"
+                        role="menuitem"
+                        onClick={closeAccountMenu}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:bg-[var(--surface-muted)]/60 hover:text-[var(--foreground)]"
+                      >
+                        <Shield className="h-3.5 w-3.5 shrink-0" />
+                        <span>{m.account.privacyPolicy}</span>
+                      </Link>
+                      <Link
+                        href="/support"
+                        role="menuitem"
+                        onClick={closeAccountMenu}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:bg-[var(--surface-muted)]/60 hover:text-[var(--foreground)]"
+                      >
+                        <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                        <span>{m.account.support}</span>
+                      </Link>
+                    </div>
+
+                    <div className="border-t border-black/6 pt-1 dark:border-white/10">
+                      <form action={signOutUser}>
+                        <button
+                          type="submit"
+                          role="menuitem"
+                          disabled={!isOnline || deletingAccount}
+                          title={
+                            isOnline
+                              ? m.common.signOut
+                              : m.common.reconnectToSignOut
+                          }
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)]/60 disabled:opacity-50"
+                        >
+                          <LogOut className="h-3.5 w-3.5 shrink-0" />
+                          <span>{m.common.signOut}</span>
+                        </button>
+                      </form>
+
+                      {!confirmDeleteAccount ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!isOnline || deletingAccount}
+                          title={
+                            isOnline
+                              ? m.account.deleteAccount
+                              : m.account.reconnectToDelete
+                          }
+                          onClick={() => {
+                            setDeleteAccountError(null);
+                            setConfirmDeleteAccount(true);
+                          }}
+                          className="mt-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-red-600 transition-colors hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{m.account.deleteAccount}</span>
+                        </button>
+                      ) : (
+                        <div className="mt-1.5 rounded-xl border border-red-500/25 bg-red-500/8 p-2.5">
+                          <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                            {m.account.deleteConfirmTitle}
+                          </p>
+                          <p className="mt-1 text-[11px] leading-relaxed text-[var(--foreground-muted)]">
+                            {m.account.deleteConfirmBody}
+                          </p>
+                          {deleteAccountError && (
+                            <p
+                              role="alert"
+                              className="mt-1.5 text-[11px] font-medium text-red-600 dark:text-red-400"
+                            >
+                              {deleteAccountError}
+                            </p>
+                          )}
+                          <div className="mt-2.5 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingAccount}
+                              onClick={() => {
+                                setConfirmDeleteAccount(false);
+                                setDeleteAccountError(null);
+                              }}
+                              className="flex-1 rounded-lg bg-[var(--surface-muted)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:opacity-90 disabled:opacity-50"
+                            >
+                              {m.common.cancel}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingAccount || !isOnline}
+                              onClick={() => void handleConfirmDeleteAccount()}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {deletingAccount && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                              <span>
+                                {deletingAccount
+                                  ? m.account.deleting
+                                  : m.account.confirmDelete}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               authConfigured &&
               isOnline && (
