@@ -42,7 +42,7 @@ import {
 import { EarlyFinishCard } from "../../components/common/EarlyFinishCard";
 import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { ZenDimOverlay } from "../../components/common/ZenDimOverlay";
-import { bodhiApi } from "../../platform/api";
+import { bodhiApi, getValidAccessToken } from "../../platform/api";
 import { nativeAudioEngine } from "../../platform/audio/native-engine";
 import {
   triggerSelectionHaptic,
@@ -53,7 +53,6 @@ import {
   getOfflineAudioIndex,
   subscribeOfflineAudioIndex,
 } from "../../platform/offline-audio";
-import { getAccessToken } from "../../platform/secure-tokens";
 import {
   readGuidedAutoAdvance,
   timerPreferencesStore,
@@ -159,7 +158,10 @@ export default function GuidedSessionPlayerScreen() {
         return;
       }
 
-      const token = await getAccessToken();
+      const token =
+        track.provider === "GOOGLE_DRIVE"
+          ? await getValidAccessToken(false)
+          : null;
       const url =
         track.provider === "GOOGLE_DRIVE"
           ? bodhiApi.getAudioStreamUrl(track.id)
@@ -551,6 +553,7 @@ export default function GuidedSessionPlayerScreen() {
 
               <Pressable
                 disabled={!hasPrevious}
+                hitSlop={10}
                 onPress={() => {
                   triggerSelectionHaptic();
                   switchQueueIndex(queueIndex - 1, true);
@@ -562,6 +565,7 @@ export default function GuidedSessionPlayerScreen() {
 
               <Pressable
                 disabled={!hasNext}
+                hitSlop={10}
                 onPress={() => {
                   triggerSelectionHaptic();
                   switchQueueIndex(queueIndex + 1, true);

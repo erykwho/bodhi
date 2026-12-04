@@ -556,6 +556,8 @@ export const ptBrMessages: Messages = {
     errSaveManual: "Não foi possível salvar a sessão manual.",
     errUpdateNote: "Não foi possível atualizar a nota.",
     errDeleteSession: "Não foi possível excluir a sessão.",
+    errExport: "Não foi possível gerar o arquivo de exportação.",
+    errInvalidMinutes: "Informe uma duração entre 1 e 360 minutos.",
     calendar: {
       weekdays: ["D", "S", "T", "Q", "Q", "S", "S"] as readonly string[],
       prevMonthAria: "Mês anterior",
@@ -569,5 +571,38 @@ export const ptBrMessages: Messages = {
     body: "Ocorreu uma interrupção inesperada. Suas preferências locais e sessões salvas estão seguras.",
     tryAgain: "Tentar novamente",
     reloadApp: "Recarregar app",
+  },
+  settings: {
+    title: "Configurações",
+    closeAria: "Fechar configurações",
+    accountTitle: "Conta e sincronização",
+    accountHelper:
+      "O Timer e a Respiração Guiada funcionam offline sem conta. Entre para sincronizar histórico, presets e trilhas guiadas entre dispositivos.",
+    continueWithGoogle: "Continuar com o Google",
+    signInTitle: "Entrar",
+    signInGoogleError: "Não foi possível concluir o login com o Google.",
+    signInAppleTitle: "Entrar com a Apple",
+    signInAppleError: "Não foi possível concluir o login com a Apple.",
+    deleteAccount: "Excluir conta",
+    deleteAccountConfirmTitle: "Excluir conta",
+    deleteAccountConfirmBody:
+      "Isto exclui permanentemente sua conta Bodhi, histórico de meditação, presets e trilhas salvas da nuvem. Esta ação não pode ser desfeita.",
+    deletePermanently: "Excluir permanentemente",
+    deleteAccountError:
+      "Não foi possível excluir sua conta. Tente novamente.",
+    remindersTitle: "Lembretes diários de prática",
+    notificationsDisabledTitle: "Notificações desativadas",
+    notificationsDisabledBody:
+      "Ative as permissões de notificação nos ajustes do sistema para receber lembretes diários de prática.",
+    comingSoon: "Em breve",
+    healthPlannedBody: (platformName: string) =>
+      `A integração de Minutos de Atenção Plena com ${platformName} está planejada para uma versão futura. O Bodhi atualmente não lê nem grava dados no ${platformName}.`,
+    appearanceTitle: "Aparência",
+    themeSystem: "Sistema",
+    themeLight: "Claro",
+    themeDark: "Escuro",
+    languageTitle: "Idioma",
+    privacyPolicy: "Política de Privacidade",
+    support: "Ajuda e Suporte",
   },
 };

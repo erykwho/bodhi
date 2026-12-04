@@ -38,8 +38,6 @@ import { useBodhiData } from "../state/AppDataContext";
 import { useBodhiI18n } from "../state/I18nContext";
 import { useBodhiTheme } from "../state/ThemeContext";
 
-const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
-
 export default function SettingsScreen() {
   const router = useRouter();
   const { colors, mode, preference, setPreference } = useBodhiTheme();
@@ -59,8 +57,8 @@ export default function SettingsScreen() {
       await signInWithGoogle();
     } catch (err) {
       Alert.alert(
-        "Sign-In",
-        err instanceof Error ? err.message : "Could not complete Google sign-in."
+        m.settings.signInTitle,
+        err instanceof Error ? err.message : m.settings.signInGoogleError
       );
     } finally {
       setAuthBusy(false);
@@ -73,8 +71,8 @@ export default function SettingsScreen() {
       await signInWithApple();
     } catch (err) {
       Alert.alert(
-        "Sign in with Apple",
-        err instanceof Error ? err.message : "Could not complete Apple sign-in."
+        m.settings.signInAppleTitle,
+        err instanceof Error ? err.message : m.settings.signInAppleError
       );
     } finally {
       setAuthBusy(false);
@@ -83,12 +81,12 @@ export default function SettingsScreen() {
 
   const handleDeleteAccount = () => {
     Alert.alert(
-      "Delete Account",
-      "This permanently deletes your Bodhi account, meditation history, presets, and saved tracks from the cloud. This action cannot be undone.",
+      m.settings.deleteAccountConfirmTitle,
+      m.settings.deleteAccountConfirmBody,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: m.common.cancel, style: "cancel" },
         {
-          text: "Delete Permanently",
+          text: m.settings.deletePermanently,
           style: "destructive",
           onPress: async () => {
             setAuthBusy(true);
@@ -96,7 +94,7 @@ export default function SettingsScreen() {
               await deleteAccount();
               router.back();
             } catch {
-              Alert.alert("Error", "Could not delete your account. Please try again.");
+              Alert.alert(m.settings.deleteAccountConfirmTitle, m.settings.deleteAccountError);
             } finally {
               setAuthBusy(false);
             }
@@ -112,8 +110,8 @@ export default function SettingsScreen() {
     if (res.permissionDenied) {
       setReminders({ ...next, enabled: false });
       Alert.alert(
-        "Notifications Disabled",
-        "Enable notification permissions in system settings to receive daily practice reminders."
+        m.settings.notificationsDisabledTitle,
+        m.settings.notificationsDisabledBody
       );
     }
   };
@@ -136,7 +134,6 @@ export default function SettingsScreen() {
     void updateReminders({ ...reminders, weekdays: nextDays });
   };
 
-
   const formattedTime = `${String(reminders.hour).padStart(2, "0")}:${String(
     reminders.minute
   ).padStart(2, "0")}`;
@@ -148,12 +145,12 @@ export default function SettingsScreen() {
     >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          Settings
+          {m.settings.title}
         </Text>
         <Pressable
           onPress={() => router.back()}
           style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
-          accessibilityLabel="Close settings"
+          accessibilityLabel={m.settings.closeAria}
         >
           <X size={18} color={colors.foreground} />
         </Pressable>
@@ -171,7 +168,7 @@ export default function SettingsScreen() {
           ]}
         >
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            Account & Cloud Sync
+            {m.settings.accountTitle}
           </Text>
 
           {user ? (
@@ -210,7 +207,7 @@ export default function SettingsScreen() {
                 >
                   <Trash2 size={15} color={colors.danger} />
                   <Text style={[styles.actionBtnText, { color: colors.danger }]}>
-                    Delete Account
+                    {m.settings.deleteAccount}
                   </Text>
                 </Pressable>
               </View>
@@ -218,8 +215,7 @@ export default function SettingsScreen() {
           ) : (
             <View style={styles.signInStack}>
               <Text style={[styles.helperText, { color: colors.foregroundMuted }]}>
-                Timer and Guided Breathing work offline without an account. Sign
-                in to sync history, presets, and guided tracks across devices.
+                {m.settings.accountHelper}
               </Text>
 
               {authBusy ? (
@@ -262,7 +258,7 @@ export default function SettingsScreen() {
                         { color: colors.accentForeground },
                       ]}
                     >
-                      Continue with Google
+                      {m.settings.continueWithGoogle}
                     </Text>
                   </Pressable>
                 </>
@@ -282,7 +278,7 @@ export default function SettingsScreen() {
             <View style={styles.rowIcon}>
               <Bell size={17} color={colors.accent} />
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                Daily Practice Reminders
+                {m.settings.remindersTitle}
               </Text>
             </View>
             <Switch
@@ -325,7 +321,7 @@ export default function SettingsScreen() {
               </View>
 
               <View style={styles.weekdayRow}>
-                {WEEKDAY_LABELS.map((label, idx) => {
+                {m.history.calendar.weekdays.map((label, idx) => {
                   const weekday = idx + 1;
                   const active = reminders.weekdays.includes(weekday);
                   return (
@@ -393,14 +389,12 @@ export default function SettingsScreen() {
                     { color: colors.foregroundMuted },
                   ]}
                 >
-                  Coming soon
+                  {m.settings.comingSoon}
                 </Text>
               </View>
             </View>
             <Text style={[styles.helperText, { color: colors.foregroundMuted }]}>
-              Mindful Minutes integration with {healthStatus.platformName} is
-              planned for a future release. Bodhi does not currently read from
-              or write to {healthStatus.platformName}.
+              {m.settings.healthPlannedBody(healthStatus.platformName)}
             </Text>
           </View>
         ) : null}
@@ -413,11 +407,17 @@ export default function SettingsScreen() {
           ]}
         >
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            Appearance
+            {m.settings.appearanceTitle}
           </Text>
           <View style={styles.chipRow}>
             {(["system", "light", "dark"] as ThemePreference[]).map((opt) => {
               const selected = preference === opt;
+              const optLabel =
+                opt === "system"
+                  ? m.settings.themeSystem
+                  : opt === "light"
+                  ? m.settings.themeLight
+                  : m.settings.themeDark;
               return (
                 <Pressable
                   key={opt}
@@ -444,7 +444,7 @@ export default function SettingsScreen() {
                       },
                     ]}
                   >
-                    {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                    {optLabel}
                   </Text>
                 </Pressable>
               );
@@ -457,7 +457,7 @@ export default function SettingsScreen() {
               { color: colors.foreground, marginTop: 12 },
             ]}
           >
-            Language
+            {m.settings.languageTitle}
           </Text>
           <View style={styles.chipRow}>
             {SUPPORTED_LOCALES.map((code) => {
@@ -508,7 +508,7 @@ export default function SettingsScreen() {
             style={styles.linkRow}
           >
             <Text style={[styles.linkText, { color: colors.foreground }]}>
-              Privacy Policy
+              {m.settings.privacyPolicy}
             </Text>
             <ExternalLink size={15} color={colors.foregroundMuted} />
           </Pressable>
@@ -518,7 +518,7 @@ export default function SettingsScreen() {
             style={styles.linkRow}
           >
             <Text style={[styles.linkText, { color: colors.foreground }]}>
-              Support & FAQ
+              {m.settings.support}
             </Text>
             <ExternalLink size={15} color={colors.foregroundMuted} />
           </Pressable>

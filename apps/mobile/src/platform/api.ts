@@ -41,11 +41,12 @@ const rawAuthClient = createBodhiApiClient({
   timeoutMs: MOBILE_API_TIMEOUT_MS,
 });
 
-export const bodhiApi = createBodhiApiClient({
-  baseUrl: API_BASE_URL,
-  timeoutMs: MOBILE_API_TIMEOUT_MS,
-  getAccessToken,
-  async refreshAccessToken() {
+let inflightRefresh: Promise<string | null> | null = null;
+
+export async function refreshMobileAccessToken(): Promise<string | null> {
+  if (inflightRefresh) return inflightRefresh;
+
+  inflightRefresh = (async () => {
     const refreshToken = await getRefreshToken();
     if (!refreshToken) {
       await clearMobileSession();
@@ -65,6 +66,26 @@ export const bodhiApi = createBodhiApiClient({
         notifySessionExpired();
       }
       return null;
+    } finally {
+      inflightRefresh = null;
     }
-  },
+  })();
+
+  return inflightRefresh;
+}
+
+export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
+  if (forceRefresh) {
+    return refreshMobileAccessToken();
+  }
+  const token = await getAccessToken();
+  if (token) return token;
+  return refreshMobileAccessToken();
+}
+
+export const bodhiApi = createBodhiApiClient({
+  baseUrl: API_BASE_URL,
+  timeoutMs: MOBILE_API_TIMEOUT_MS,
+  getAccessToken,
+  refreshAccessToken: refreshMobileAccessToken,
 });

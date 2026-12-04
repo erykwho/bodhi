@@ -249,6 +249,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       if (mountedRef.current) {
         setIsSyncing(true);
       }
+      let latestSyncedSessions: MeditationSessionItem[] | null = null;
       try {
         await drainPendingSessionQueue({
           queue: mobileOfflineQueue,
@@ -273,12 +274,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
                 ],
                 remainingPending
               );
-              mobileOfflineQueue.writeCachedHistory(targetUserId, next);
+              latestSyncedSessions = next;
               return next;
             });
           },
         });
       } finally {
+        if (latestSyncedSessions) {
+          mobileOfflineQueue.writeCachedHistory(targetUserId, latestSyncedSessions);
+        }
         syncingRef.current = false;
         if (mountedRef.current) {
           setIsSyncing(false);

@@ -12,7 +12,12 @@ import {
   type Locale,
   type Messages,
 } from "@bodhi/core/i18n";
-import { readStoredLocale, writeStoredLocale } from "../platform/storage";
+import { syncPracticeReminders } from "../platform/reminders";
+import {
+  readReminderPreferences,
+  readStoredLocale,
+  writeStoredLocale,
+} from "../platform/storage";
 
 interface I18nContextValue {
   locale: Locale;
@@ -24,18 +29,27 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+function resyncRemindersForLocale(next: Locale): void {
+  const prefs = readReminderPreferences();
+  if (prefs.enabled) {
+    void syncPracticeReminders(prefs, next).catch(() => {});
+  }
+}
+
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => readStoredLocale());
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     writeStoredLocale(next);
+    resyncRemindersForLocale(next);
   }, []);
 
   const cycleLocale = useCallback(() => {
     setLocaleState((prev) => {
       const next = getNextLocale(prev);
       writeStoredLocale(next);
+      resyncRemindersForLocale(next);
       return next;
     });
   }, []);

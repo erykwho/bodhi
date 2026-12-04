@@ -202,6 +202,7 @@ export function BreathingView({
     setStatus("paused");
     nativeAudioEngine.stopBreathingCue(0.1);
     nativeAudioEngine.stopAmbient(0.3);
+    nativeAudioEngine.stopBackgroundKeepAlive();
     nativeAudioEngine.updateLockScreen({
       title: isRetention
         ? m.breathing.modeRetention

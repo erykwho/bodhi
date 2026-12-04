@@ -87,7 +87,11 @@ export function PresetStrip({
               <button
                 type="button"
                 onClick={() => onApply(preset)}
-                title={formatPresetSummary(preset.preferences)}
+                title={formatPresetSummary(preset.preferences, {
+                  openLabel: m.timer.subModeOpen,
+                  ambientLabel: m.sounds.ambient[preset.preferences.ambientSound],
+                  everyMinutes: m.timer.everyMinutes,
+                })}
                 className="inline-flex items-center gap-1.5 pr-1"
               >
                 <Bookmark className="h-3 w-3 shrink-0 opacity-75" />

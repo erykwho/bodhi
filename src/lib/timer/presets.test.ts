@@ -65,4 +65,23 @@ describe("timer presets", () => {
       })
     ).toBe("20m · Gentle Rain · Every 5m");
   });
+
+  it("uses localized labels when provided", () => {
+    expect(
+      formatPresetSummary(
+        {
+          ...DEFAULT_TIMER_PREFERENCES,
+          openEnded: true,
+          ambientSound: "ocean-waves",
+          intervalEnabled: true,
+          intervalMinutes: 5,
+        },
+        {
+          openLabel: "Livre",
+          ambientLabel: "Ondas",
+          everyMinutes: (n) => `A cada ${n}m`,
+        }
+      )
+    ).toBe("Livre · Ondas · A cada 5m");
+  });
 });

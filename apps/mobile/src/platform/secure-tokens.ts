@@ -11,17 +11,28 @@ export interface StoredMobileSession {
   user: BodhiUserSummary | null;
 }
 
+let accessTokenLoaded = false;
+let cachedAccessToken: string | null = null;
+let refreshTokenLoaded = false;
+let cachedRefreshToken: string | null = null;
+
 export async function getAccessToken(): Promise<string | null> {
+  if (accessTokenLoaded) return cachedAccessToken;
   try {
-    return await SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
+    cachedAccessToken = await SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
+    accessTokenLoaded = true;
+    return cachedAccessToken;
   } catch {
     return null;
   }
 }
 
 export async function getRefreshToken(): Promise<string | null> {
+  if (refreshTokenLoaded) return cachedRefreshToken;
   try {
-    return await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+    cachedRefreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+    refreshTokenLoaded = true;
+    return cachedRefreshToken;
   } catch {
     return null;
   }
@@ -34,6 +45,11 @@ export async function loadStoredSession(): Promise<StoredMobileSession> {
       SecureStore.getItemAsync(REFRESH_TOKEN_KEY),
       SecureStore.getItemAsync(USER_SUMMARY_KEY),
     ]);
+
+    cachedAccessToken = accessToken;
+    accessTokenLoaded = true;
+    cachedRefreshToken = refreshToken;
+    refreshTokenLoaded = true;
 
     let user: BodhiUserSummary | null = null;
     if (rawUser) {
@@ -61,6 +77,10 @@ export async function loadStoredSession(): Promise<StoredMobileSession> {
 export async function saveMobileSession(
   tokens: MobileAuthTokens
 ): Promise<void> {
+  cachedAccessToken = tokens.accessToken;
+  accessTokenLoaded = true;
+  cachedRefreshToken = tokens.refreshToken;
+  refreshTokenLoaded = true;
   await Promise.all([
     SecureStore.setItemAsync(ACCESS_TOKEN_KEY, tokens.accessToken),
     SecureStore.setItemAsync(REFRESH_TOKEN_KEY, tokens.refreshToken),
@@ -69,6 +89,10 @@ export async function saveMobileSession(
 }
 
 export async function clearMobileSession(): Promise<void> {
+  cachedAccessToken = null;
+  accessTokenLoaded = true;
+  cachedRefreshToken = null;
+  refreshTokenLoaded = true;
   await Promise.allSettled([
     SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
     SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),

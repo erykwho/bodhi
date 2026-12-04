@@ -176,8 +176,8 @@ export default function TimerTabScreen() {
       }
       nativeAudioEngine.updateLockScreen({
         title: prefs.openEnded
-          ? "Open Meditation"
-          : `Meditation · ${effectiveDurationMinutes}m`,
+          ? m.timer.openDuration
+          : `${m.nav.timer} · ${effectiveDurationMinutes}m`,
         durationSec: prefs.openEnded
           ? undefined
           : effectiveDurationMinutes * 60,
@@ -186,6 +186,8 @@ export default function TimerTabScreen() {
       });
     },
     [
+      m.nav.timer,
+      m.timer.openDuration,
       prefs.ambientSound,
       prefs.ambientVolume,
       prefs.bellVolume,
@@ -240,10 +242,11 @@ export default function TimerTabScreen() {
   const handlePause = () => {
     setPhase("paused");
     nativeAudioEngine.stopAmbient(0.3);
+    nativeAudioEngine.stopBackgroundKeepAlive();
     nativeAudioEngine.updateLockScreen({
       title: prefs.openEnded
-        ? "Open Meditation"
-        : `Meditation · ${prefs.durationMinutes}m`,
+        ? m.timer.openDuration
+        : `${m.nav.timer} · ${prefs.durationMinutes}m`,
       elapsedSec: Math.floor(elapsedMs / 1000),
       state: "paused",
     });
@@ -774,14 +777,19 @@ export default function TimerTabScreen() {
                                   { color: colors.foregroundMuted },
                                 ]}
                               >
-                                {formatPresetSummary(preset.preferences)}
+                                {formatPresetSummary(preset.preferences, {
+                                  openLabel: m.timer.subModeOpen,
+                                  ambientLabel:
+                                    m.sounds.ambient[preset.preferences.ambientSound],
+                                  everyMinutes: m.timer.everyMinutes,
+                                })}
                               </Text>
                             </View>
                             <Pressable
                               onPress={confirmDeletePreset}
                               hitSlop={8}
                               accessibilityRole="button"
-                              accessibilityLabel={`Delete preset ${preset.name}`}
+                              accessibilityLabel={m.presets.deletePresetAria(preset.name)}
                             >
                               <Trash2 size={13} color={colors.foregroundMuted} />
                             </Pressable>

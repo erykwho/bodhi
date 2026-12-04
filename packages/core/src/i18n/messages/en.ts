@@ -557,6 +557,8 @@ export const enMessages = {
     errSaveManual: "Failed to save manual session.",
     errUpdateNote: "Failed to update note.",
     errDeleteSession: "Failed to delete session.",
+    errExport: "Could not generate the export file.",
+    errInvalidMinutes: "Enter a duration between 1 and 360 minutes.",
     calendar: {
       weekdays: ["S", "M", "T", "W", "T", "F", "S"] as readonly string[],
       prevMonthAria: "Previous month",
@@ -570,6 +572,38 @@ export const enMessages = {
     body: "An unexpected interruption occurred. Your local timer preferences and saved sessions are safe.",
     tryAgain: "Try again",
     reloadApp: "Reload app",
+  },
+  settings: {
+    title: "Settings",
+    closeAria: "Close settings",
+    accountTitle: "Account & Cloud Sync",
+    accountHelper:
+      "Timer and Guided Breathing work offline without an account. Sign in to sync history, presets, and guided tracks across devices.",
+    continueWithGoogle: "Continue with Google",
+    signInTitle: "Sign-In",
+    signInGoogleError: "Could not complete Google sign-in.",
+    signInAppleTitle: "Sign in with Apple",
+    signInAppleError: "Could not complete Apple sign-in.",
+    deleteAccount: "Delete Account",
+    deleteAccountConfirmTitle: "Delete Account",
+    deleteAccountConfirmBody:
+      "This permanently deletes your Bodhi account, meditation history, presets, and saved tracks from the cloud. This action cannot be undone.",
+    deletePermanently: "Delete Permanently",
+    deleteAccountError: "Could not delete your account. Please try again.",
+    remindersTitle: "Daily Practice Reminders",
+    notificationsDisabledTitle: "Notifications Disabled",
+    notificationsDisabledBody:
+      "Enable notification permissions in system settings to receive daily practice reminders.",
+    comingSoon: "Coming soon",
+    healthPlannedBody: (platformName: string) =>
+      `Mindful Minutes integration with ${platformName} is planned for a future release. Bodhi does not currently read from or write to ${platformName}.`,
+    appearanceTitle: "Appearance",
+    themeSystem: "System",
+    themeLight: "Light",
+    themeDark: "Dark",
+    languageTitle: "Language",
+    privacyPolicy: "Privacy Policy",
+    support: "Help & Support",
   },
 };
 

@@ -41,7 +41,6 @@ import { BODHI_RADIUS } from "@bodhi/core/theme";
 import {
   MAX_PLAYLIST_DESCRIPTION_LENGTH,
   MAX_PLAYLIST_NAME_LENGTH,
-  filterOfflinePlayablePlaylistTracks,
   getEligibleOfflineDownloadTracks,
   parsePlaylistUrl,
   removeTrackFromPlaylists,
@@ -174,14 +173,33 @@ export default function GuidedTracksScreen() {
     return sortedTracks.filter((t) => t.tags.includes(filter));
   }, [filter, sortedTracks]);
 
+  const trackIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    sortedTracks.forEach((t, idx) => map.set(t.id, idx));
+    return map;
+  }, [sortedTracks]);
+
+  const playlistResolvedMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { resolved: FavoriteTrackItem[]; offline: FavoriteTrackItem[] }
+    >();
+    for (const pl of playlists) {
+      const resolved = resolvePlaylistTracks(pl, sortedTracks);
+      const offline = resolved.filter(
+        (t) => isAudioStreamProvider(t.provider) && Boolean(offlineAudio[t.id])
+      );
+      map.set(pl.id, { resolved, offline });
+    }
+    return map;
+  }, [offlineAudio, playlists, sortedTracks]);
+
   const displayedPlaylists = useMemo(() => {
     if (isOnline) return playlists;
     return playlists.filter(
-      (pl) =>
-        filterOfflinePlayablePlaylistTracks(pl, sortedTracks, offlineAudio)
-          .length > 0
+      (pl) => (playlistResolvedMap.get(pl.id)?.offline.length ?? 0) > 0
     );
-  }, [isOnline, offlineAudio, playlists, sortedTracks]);
+  }, [isOnline, playlistResolvedMap, playlists]);
 
   const detectedPlaylistUrl = parsePlaylistUrl(urlInput);
 
@@ -584,20 +602,18 @@ export default function GuidedTracksScreen() {
   );
 
   const renderPlaylistDetail = (playlist: TrackPlaylistItem) => {
-    const playlistTracks = resolvePlaylistTracks(playlist, sortedTracks);
-    const offlineTracks = filterOfflinePlayablePlaylistTracks(
-      playlist,
-      sortedTracks,
-      offlineAudio
-    );
+    const cached = playlistResolvedMap.get(playlist.id);
+    const playlistTracks = cached?.resolved ?? [];
+    const offlineTracks = cached?.offline ?? [];
     const eligibleDownloads = getEligibleOfflineDownloadTracks(
       playlist,
       sortedTracks,
       offlineAudio
     );
     const playableQueue = isOnline ? playlistTracks : offlineTracks;
+    const playlistTrackIdSet = new Set(playlist.trackIds);
     const availableToAdd = sortedTracks.filter(
-      (t) => !playlist.trackIds.includes(t.id)
+      (t) => !playlistTrackIdSet.has(t.id)
     );
 
     return (
@@ -1048,6 +1064,7 @@ export default function GuidedTracksScreen() {
                     <View style={styles.reorderGroup}>
                       <Pressable
                         disabled={idx === 0}
+                        hitSlop={10}
                         onPress={() =>
                           void handleMovePlaylistTrack(
                             playlist,
@@ -1065,6 +1082,7 @@ export default function GuidedTracksScreen() {
                       </Pressable>
                       <Pressable
                         disabled={idx >= playlistTracks.length - 1}
+                        hitSlop={10}
                         onPress={() =>
                           void handleMovePlaylistTrack(
                             playlist,
@@ -1084,6 +1102,7 @@ export default function GuidedTracksScreen() {
                         <ArrowDown size={14} color={colors.foregroundMuted} />
                       </Pressable>
                       <Pressable
+                        hitSlop={10}
                         onPress={() =>
                           void handleRemoveFromPlaylist(playlist, track.id)
                         }
@@ -1332,19 +1351,11 @@ export default function GuidedTracksScreen() {
           ) : (
             <View style={styles.list}>
               {displayedPlaylists.map((playlist) => {
-                const resolved = resolvePlaylistTracks(playlist, sortedTracks);
-                const offlineCount = filterOfflinePlayablePlaylistTracks(
-                  playlist,
-                  sortedTracks,
-                  offlineAudio
-                ).length;
-                const queue = isOnline
-                  ? resolved
-                  : filterOfflinePlayablePlaylistTracks(
-                      playlist,
-                      sortedTracks,
-                      offlineAudio
-                    );
+                const cached = playlistResolvedMap.get(playlist.id);
+                const resolved = cached?.resolved ?? [];
+                const offline = cached?.offline ?? [];
+                const offlineCount = offline.length;
+                const queue = isOnline ? resolved : offline;
 
                 return (
                   <Pressable
@@ -1631,9 +1642,7 @@ export default function GuidedTracksScreen() {
               {filteredTracks.map((track) => {
                 const savedEntry = offlineAudio[track.id];
                 const canOffline = isAudioStreamProvider(track.provider);
-                const fullIndex = sortedTracks.findIndex(
-                  (t) => t.id === track.id
-                );
+                const fullIndex = trackIndexById.get(track.id) ?? -1;
                 const groupRange = getFavoriteGroupRange(
                   sortedTracks,
                   fullIndex
@@ -1772,6 +1781,7 @@ export default function GuidedTracksScreen() {
                         <View style={styles.reorderGroup}>
                           <Pressable
                             disabled={fullIndex <= groupRange.start}
+                            hitSlop={10}
                             onPress={() =>
                               void handleMoveWithinGroup(track, -1)
                             }
@@ -1790,6 +1800,7 @@ export default function GuidedTracksScreen() {
                           </Pressable>
                           <Pressable
                             disabled={fullIndex >= groupRange.end}
+                            hitSlop={10}
                             onPress={() => void handleMoveWithinGroup(track, 1)}
                             style={[
                               styles.iconMini,
@@ -1802,6 +1813,7 @@ export default function GuidedTracksScreen() {
                             />
                           </Pressable>
                           <Pressable
+                            hitSlop={10}
                             onPress={() => handleDeleteTrack(track)}
                             style={styles.iconMini}
                           >

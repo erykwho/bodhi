@@ -44,8 +44,6 @@ import { useBodhiData } from "../../state/AppDataContext";
 import { useBodhiI18n } from "../../state/I18nContext";
 import { useBodhiTheme } from "../../state/ThemeContext";
 
-const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"];
-
 export default function MeditationHistoryScreen() {
   const router = useRouter();
   const { colors } = useBodhiTheme();
@@ -81,12 +79,12 @@ export default function MeditationHistoryScreen() {
     [periodSessions, selectedDateKey, sessions]
   );
 
-  const stats = useMemo(
-    () => computeHistoryStats(periodSessions),
-    [periodSessions]
-  );
-
   const allTimeStats = useMemo(() => computeHistoryStats(sessions), [sessions]);
+
+  const stats = useMemo(
+    () => (period === "all" ? allTimeStats : computeHistoryStats(periodSessions)),
+    [allTimeStats, period, periodSessions]
+  );
 
   const calendar = useMemo(
     () =>
@@ -132,22 +130,22 @@ export default function MeditationHistoryScreen() {
 
       const available = await Sharing.isAvailableAsync();
       if (!available) {
-        Alert.alert("Export", "Native sharing is not available on this device.");
+        Alert.alert(m.history.exportAria, m.history.errExport);
         return;
       }
       await Sharing.shareAsync(file.uri, {
         mimeType: format === "csv" ? "text/csv" : "application/json",
-        dialogTitle: "Export Bodhi History",
+        dialogTitle: m.history.exportAria,
       });
     } catch {
-      Alert.alert("Export failed", "Could not generate export file.");
+      Alert.alert(m.history.exportAria, m.history.errExport);
     }
   };
 
   const handleManualLog = async () => {
     const mins = Number.parseInt(manualMinutes, 10);
     if (!Number.isFinite(mins) || mins < 1 || mins > 360) {
-      Alert.alert("Invalid duration", "Enter a duration between 1 and 360 minutes.");
+      Alert.alert(m.history.manualTitle, m.history.errInvalidMinutes);
       return;
     }
     await saveSession({
@@ -175,11 +173,10 @@ export default function MeditationHistoryScreen() {
         <View style={styles.emptyState}>
           <CalendarDays size={34} color={colors.accent} />
           <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
-            {m.nav.history}
+            {m.history.signedOutTitle}
           </Text>
           <Text style={[styles.emptyBody, { color: colors.foregroundMuted }]}>
-            Sign in from Settings to track your streaks, monthly practice
-            heatmap, reflection notes, and CSV/JSON exports.
+            {m.history.signedOutBody}
           </Text>
           <Pressable
             onPress={() => router.push("/settings")}
@@ -235,7 +232,7 @@ export default function MeditationHistoryScreen() {
                         },
                       ]}
                     >
-                      {p === "all" ? "All" : p}
+                      {p === "all" ? m.common.all : p}
                     </Text>
                   </Pressable>
                 );
@@ -325,7 +322,7 @@ export default function MeditationHistoryScreen() {
                 {stats.totalSessions}
               </Text>
               <Text style={[styles.statLabel, { color: colors.foregroundMuted }]}>
-                Sessions
+                {m.history.sessions}
               </Text>
             </View>
           </View>
@@ -338,7 +335,11 @@ export default function MeditationHistoryScreen() {
             ]}
           >
             <View style={styles.calendarHeader}>
-              <Pressable onPress={() => shiftMonth(-1)} hitSlop={10}>
+              <Pressable
+                onPress={() => shiftMonth(-1)}
+                hitSlop={10}
+                accessibilityLabel={m.history.calendar.prevMonthAria}
+              >
                 <ChevronLeft size={18} color={colors.foregroundMuted} />
               </Pressable>
               <Text
@@ -346,13 +347,17 @@ export default function MeditationHistoryScreen() {
               >
                 {monthLabel}
               </Text>
-              <Pressable onPress={() => shiftMonth(1)} hitSlop={10}>
+              <Pressable
+                onPress={() => shiftMonth(1)}
+                hitSlop={10}
+                accessibilityLabel={m.history.calendar.nextMonthAria}
+              >
                 <ChevronRight size={18} color={colors.foregroundMuted} />
               </Pressable>
             </View>
 
             <View style={styles.calendarGrid}>
-              {WEEKDAY_HEADERS.map((w, idx) => (
+              {m.history.calendar.weekdays.map((w, idx) => (
                 <Text
                   key={`${w}-${idx}`}
                   style={[styles.weekdayCell, { color: colors.foregroundMuted }]}

@@ -25,6 +25,7 @@ import {
 } from "@bodhi/core/timer/types";
 import { nativeAudioEngine } from "../../platform/audio/native-engine";
 import { triggerSelectionHaptic } from "../../platform/haptics";
+import { useBodhiI18n } from "../../state/I18nContext";
 import { useBodhiTheme } from "../../state/ThemeContext";
 
 interface SoundPickerModalProps {
@@ -43,6 +44,7 @@ export function SoundPickerModal({
   onClose,
 }: SoundPickerModalProps) {
   const { colors } = useBodhiTheme();
+  const { m } = useBodhiI18n();
 
   const handleClose = () => {
     nativeAudioEngine.stopPreview();
@@ -84,11 +86,12 @@ export function SoundPickerModal({
           <View style={styles.headerLeft}>
             <Volume2 size={18} color={colors.accent} />
             <Text style={[styles.title, { color: colors.foreground }]}>
-              Bells & Soundscape
+              {m.timer.soundsHeading}
             </Text>
           </View>
           <Pressable
             onPress={handleClose}
+            accessibilityLabel={m.soundPicker.closeLabel}
             style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
           >
             <X size={18} color={colors.foreground} />
@@ -102,7 +105,7 @@ export function SoundPickerModal({
           {/* Warm-up */}
           <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              Warm-up Delay
+              {m.timer.warmup}
             </Text>
             <View style={styles.chipRow}>
               {WARMUP_OPTIONS_SECONDS.map((sec) => {
@@ -129,7 +132,7 @@ export function SoundPickerModal({
                         { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
-                      {sec === 0 ? "Off" : `${sec}s`}
+                      {sec === 0 ? m.common.off : `${sec}s`}
                     </Text>
                   </Pressable>
                 );
@@ -143,7 +146,7 @@ export function SoundPickerModal({
               <View style={styles.headerLeft}>
                 <Bell size={16} color={colors.accent} />
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                  Opening Bell
+                  {m.soundPicker.startTitle}
                 </Text>
               </View>
             </View>
@@ -169,7 +172,7 @@ export function SoundPickerModal({
                         { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
-                      {bell.name}
+                      {m.sounds.bells[bell.id]}
                     </Text>
                   </Pressable>
                 );
@@ -182,7 +185,7 @@ export function SoundPickerModal({
                 { color: colors.foreground, marginTop: 10 },
               ]}
             >
-              Closing Bell
+              {m.soundPicker.endTitle}
             </Text>
             <View style={styles.chipRow}>
               {BELL_SOUNDS.map((bell) => {
@@ -206,7 +209,7 @@ export function SoundPickerModal({
                         { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
-                      {bell.name}
+                      {m.sounds.bells[bell.id]}
                     </Text>
                   </Pressable>
                 );
@@ -215,7 +218,7 @@ export function SoundPickerModal({
 
             <View style={styles.rowBetween}>
               <Text style={[styles.label, { color: colors.foregroundMuted }]}>
-                Closing Strikes
+                {m.soundPicker.endStrikesLabel}
               </Text>
               <View style={styles.chipRow}>
                 {BELL_STRIKE_OPTIONS.map((count) => {
@@ -252,7 +255,7 @@ export function SoundPickerModal({
 
             <View style={styles.rowBetween}>
               <Text style={[styles.label, { color: colors.foregroundMuted }]}>
-                Bell Volume ({Math.round(preferences.bellVolume * 100)}%)
+                {m.soundPicker.bellVolumeLabel} ({Math.round(preferences.bellVolume * 100)}%)
               </Text>
               <View style={styles.chipRow}>
                 {VOLUME_STEPS.map((vol) => {
@@ -298,7 +301,7 @@ export function SoundPickerModal({
           <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.rowBetween}>
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                Interval Bell
+                {m.soundPicker.intervalTitle}
               </Text>
               <Switch
                 value={preferences.intervalEnabled}
@@ -335,7 +338,7 @@ export function SoundPickerModal({
                           { color: active ? colors.accentForeground : colors.foreground },
                         ]}
                       >
-                        Every {mins}m
+                        {m.timer.everyMinutes(mins)}
                       </Text>
                     </Pressable>
                   );
@@ -347,7 +350,7 @@ export function SoundPickerModal({
           {/* Ambient Soundscapes */}
           <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              Ambient Soundscape (Offline)
+              {m.soundPicker.backgroundTitle}
             </Text>
             <View style={styles.chipRow}>
               {AMBIENT_SOUNDS.map((sound) => {
@@ -371,7 +374,7 @@ export function SoundPickerModal({
                         { color: active ? colors.accentForeground : colors.foreground },
                       ]}
                     >
-                      {sound.name}
+                      {m.sounds.ambient[sound.id]}
                     </Text>
                   </Pressable>
                 );
@@ -381,7 +384,7 @@ export function SoundPickerModal({
             {preferences.ambientSound !== "silence" ? (
               <View style={[styles.rowBetween, { marginTop: 6 }]}>
                 <Text style={[styles.label, { color: colors.foregroundMuted }]}>
-                  Ambient Volume ({Math.round(preferences.ambientVolume * 100)}%)
+                  {m.soundPicker.volumeAria} ({Math.round(preferences.ambientVolume * 100)}%)
                 </Text>
                 <View style={styles.chipRow}>
                   {[0.2, 0.35, 0.55, 0.75, 1.0].map((vol) => {

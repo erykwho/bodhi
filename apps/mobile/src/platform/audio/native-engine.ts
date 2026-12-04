@@ -34,6 +34,9 @@ import {
   BREATH_AUDIO_ASSETS,
 } from "./assets";
 
+/** Grace window before suspending an idle AudioContext (longer than any bell tail). */
+const IDLE_SUSPEND_GRACE_MS = 30_000;
+
 interface ActiveAmbientNodes {
   sources: Array<AudioBufferSourceNode | OscillatorNode>;
   masterGain: GainNode;
@@ -85,7 +88,17 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   private isPreviewing = false;
   private sessionConfigured = false;
 
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private cancelIdleSuspend(): void {
+    if (this.idleSuspendTimer) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+  }
+
   private ensureContext(): AudioContext {
+    this.cancelIdleSuspend();
     if (this.ctx && (this.ctx.state as string) === "closed") {
       this.ctx = null;
       this.noiseBuffers.clear();
@@ -241,6 +254,38 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
       }
       this.keepAliveGain = null;
     }
+    this.suspendIfIdle();
+  }
+
+  /**
+   * Schedules suspension of the native AudioContext after a 30s grace window
+   * when no ambient, breath cue, keep-alive, preview, or scheduled bell strikes
+   * are active, avoiding idle DSP battery drain. Any new audio activity
+   * (via `ensureContext`) cancels the pending suspension, so one-shot closing
+   * bells always ring out fully.
+   */
+  public suspendIfIdle(): void {
+    this.cancelIdleSuspend();
+    if (!this.ctx) return;
+    this.idleSuspendTimer = setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (
+        !this.ctx ||
+        this.ctx.state !== "running" ||
+        this.keepAliveOsc !== null ||
+        this.ambientNodes !== null ||
+        this.activeBreath !== null ||
+        this.isPreviewing ||
+        this.strikeTimers.length > 0
+      ) {
+        return;
+      }
+      try {
+        void this.ctx.suspend();
+      } catch {
+        // Safe no-op if runtime does not support suspend
+      }
+    }, IDLE_SUSPEND_GRACE_MS);
   }
 
   public updateLockScreen(info: LockScreenSessionInfo): void {
@@ -701,6 +746,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
       } catch {
         // Ignore
       }
+      this.suspendIfIdle();
     }, Math.ceil((fade + 0.08) * 1000));
   }
 
@@ -743,6 +789,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   }
 
   public dispose(): void {
+    this.cancelIdleSuspend();
     this.clearPreviewTimer();
     this.stopBellPreview();
     this.cancelBellStrikes();

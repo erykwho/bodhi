@@ -49,16 +49,33 @@ export function doesPresetMatchPreferences(
   );
 }
 
+export interface PresetSummaryLabels {
+  openLabel?: string;
+  ambientLabel?: string;
+  everyMinutes?: (minutes: number) => string;
+}
+
 /**
  * Builds a compact human-readable subtitle for a preset (e.g., "15m · Gentle Rain" or "Open · Gentle Rain").
  */
-export function formatPresetSummary(prefs: TimerPreferences): string {
-  const parts = [prefs.openEnded ? "Open" : `${prefs.durationMinutes}m`];
+export function formatPresetSummary(
+  prefs: TimerPreferences,
+  labels?: PresetSummaryLabels
+): string {
+  const parts = [
+    prefs.openEnded ? (labels?.openLabel ?? "Open") : `${prefs.durationMinutes}m`,
+  ];
   if (prefs.ambientSound !== "silence") {
-    parts.push(getAmbientSoundOption(prefs.ambientSound).name);
+    parts.push(
+      labels?.ambientLabel ?? getAmbientSoundOption(prefs.ambientSound).name
+    );
   }
   if (prefs.intervalEnabled) {
-    parts.push(`Every ${prefs.intervalMinutes}m`);
+    parts.push(
+      labels?.everyMinutes
+        ? labels.everyMinutes(prefs.intervalMinutes)
+        : `Every ${prefs.intervalMinutes}m`
+    );
   }
   return parts.join(" · ");
 }
