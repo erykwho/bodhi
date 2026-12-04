@@ -46,6 +46,7 @@ import { saveMeditationSession } from "@/lib/history/client";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {
   cacheGuidedSnapshot,
+  getOfflineGuidedSnapshot,
   OFFLINE_GUIDED_AUDIO_CACHE_NAME,
   OFFLINE_GUIDED_STORAGE_KEY,
 } from "@/lib/offline/audio-cache";
@@ -79,6 +80,10 @@ interface BodhiShellProps {
   initialPlaylists?: TrackPlaylistItem[];
   initialSessions: MeditationSessionItem[];
   initialPresets?: TimerPresetItem[];
+  initialDataLoaded?: {
+    tracks: boolean;
+    sessions: boolean;
+  };
   authError?: string | null;
   initialRoute?: AppRoute;
 }
@@ -101,6 +106,7 @@ function BodhiShellContent({
   initialPlaylists = [],
   initialSessions,
   initialPresets = [],
+  initialDataLoaded = { tracks: true, sessions: true },
   authError = null,
 }: Omit<BodhiShellProps, "initialRoute">) {
   const { theme, toggleTheme } = useTheme();
@@ -124,6 +130,10 @@ function BodhiShellContent({
     useState<boolean>(false);
   const [dismissedError, setDismissedError] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [hasLoadedTracksFromServer, setHasLoadedTracksFromServer] =
+    useState<boolean>(initialDataLoaded.tracks);
+  const [hasLoadedSessionsFromServer, setHasLoadedSessionsFromServer] =
+    useState<boolean>(initialDataLoaded.sessions);
   const [tracks, setTracks] = useState<FavoriteTrackItem[]>(() =>
     sortTracksWithFavoritesFirst(initialTracks)
   );
@@ -337,11 +347,129 @@ function BodhiShellContent({
     };
   }, [initialPresets, isAuthenticated]);
 
+  // Hydrate cached tracks & playlists immediately when SSR deferred them (Timer landing),
+  // so offline launches never show an empty library or overwrite localStorage.
+  useEffect(() => {
+    if (!isAuthenticated || hasLoadedTracksFromServer) return;
+    const cached = getOfflineGuidedSnapshot();
+    if (cached.tracks.length === 0 && cached.playlists.length === 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (cached.tracks.length > 0) {
+        setTracks((prev) =>
+          prev.length > 0 ? prev : sortTracksWithFavoritesFirst(cached.tracks)
+        );
+      }
+      if (cached.playlists.length > 0) {
+        setPlaylists((prev) => (prev.length > 0 ? prev : cached.playlists));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasLoadedTracksFromServer, isAuthenticated]);
+
+  // Background fetch deferred server tracks/playlists/sessions when online (fast Timer SSR TTFB)
+  useEffect(() => {
+    if (
+      !userId ||
+      !isOnline ||
+      (hasLoadedTracksFromServer && hasLoadedSessionsFromServer)
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const loadDeferred = async () => {
+      try {
+        if (!hasLoadedTracksFromServer) {
+          const [tracksRes, playlistsRes] = await Promise.all([
+            fetch("/api/tracks", { signal: controller.signal }),
+            fetch("/api/playlists", { signal: controller.signal }),
+          ]);
+          if (cancelled) return;
+          if (tracksRes.ok && playlistsRes.ok) {
+            const [tracksJson, playlistsJson] = (await Promise.all([
+              tracksRes.json(),
+              playlistsRes.json(),
+            ])) as [
+              { tracks?: FavoriteTrackItem[] },
+              { playlists?: TrackPlaylistItem[] },
+            ];
+            if (!cancelled) {
+              setTracks(
+                sortTracksWithFavoritesFirst(tracksJson.tracks ?? [])
+              );
+              setPlaylists(playlistsJson.playlists ?? []);
+              setHasLoadedTracksFromServer(true);
+            }
+          }
+        }
+
+        if (!hasLoadedSessionsFromServer && !cancelled) {
+          const sessionsRes = await fetch("/api/sessions", {
+            signal: controller.signal,
+          });
+          if (cancelled) return;
+          if (sessionsRes.ok) {
+            const sessionsJson = (await sessionsRes.json()) as {
+              sessions?: MeditationSessionItem[];
+            };
+            if (!cancelled) {
+              const pending = readPendingSessions(userId);
+              historyHydratedForUserRef.current = userId;
+              setSessions(
+                mergeSessionsWithPending(sessionsJson.sessions ?? [], pending)
+              );
+              setHasLoadedSessionsFromServer(true);
+            }
+          }
+        }
+      } catch {
+        // Offline or aborted; keep cached local snapshot intact
+      }
+    };
+
+    const delayMs = mode === "timer" ? 300 : 0;
+    const timerId = window.setTimeout(() => {
+      void loadDeferred();
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [
+    hasLoadedSessionsFromServer,
+    hasLoadedTracksFromServer,
+    isOnline,
+    mode,
+    userId,
+  ]);
+
   // Cache authoritative guided tracks & playlists locally in one atomic write when online and not dragging
   useEffect(() => {
-    if (!isOnline || !isAuthenticated || isReordering) return;
+    if (
+      !isOnline ||
+      !isAuthenticated ||
+      !hasLoadedTracksFromServer ||
+      isReordering
+    ) {
+      return;
+    }
     cacheGuidedSnapshot(tracks, playlists);
-  }, [isAuthenticated, isOnline, isReordering, playlists, tracks]);
+  }, [
+    hasLoadedTracksFromServer,
+    isAuthenticated,
+    isOnline,
+    isReordering,
+    playlists,
+    tracks,
+  ]);
 
   // Persist synced history to local cache whenever sessions change (after initial hydration)
   useEffect(() => {

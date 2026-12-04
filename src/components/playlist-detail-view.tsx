@@ -18,10 +18,16 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/components/i18n-provider";
 import { useOverlayHistory } from "@/components/navigation-provider";
-import {
-  PlaylistImportPanel,
-  type ImportedPlaylistPayloadResult,
-} from "@/components/playlist-import-panel";
+import dynamic from "next/dynamic";
+import type { ImportedPlaylistPayloadResult } from "@/components/playlist-import-panel";
+
+const PlaylistImportPanel = dynamic(
+  () =>
+    import("@/components/playlist-import-panel").then(
+      (mod) => mod.PlaylistImportPanel
+    ),
+  { ssr: false }
+);
 import {
   formatBytesLabel,
   saveTrackAudioOffline,

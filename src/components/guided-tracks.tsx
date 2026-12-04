@@ -50,10 +50,16 @@ import {
   useOverlayHistory,
 } from "@/components/navigation-provider";
 import { PlaylistDetailView } from "@/components/playlist-detail-view";
-import {
-  PlaylistImportPanel,
-  type ImportedPlaylistPayloadResult,
-} from "@/components/playlist-import-panel";
+import dynamic from "next/dynamic";
+import type { ImportedPlaylistPayloadResult } from "@/components/playlist-import-panel";
+
+const PlaylistImportPanel = dynamic(
+  () =>
+    import("@/components/playlist-import-panel").then(
+      (mod) => mod.PlaylistImportPanel
+    ),
+  { ssr: false }
+);
 import type { SessionUserSummary } from "@/lib/auth";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {

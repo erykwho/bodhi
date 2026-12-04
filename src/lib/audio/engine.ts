@@ -1057,7 +1057,7 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     if (cueMode === "silent") return;
 
     if (cueMode === "chime") {
-      this.playBreathingCue("inhale", "chime", volume, 2.0);
+      this.previewBellSound("soft-chime", volume);
       return;
     }
 
@@ -2176,4 +2176,18 @@ export class MeditationAudioEngine implements MeditationAudioPort {
     const clamped = Math.min(1, Math.max(0, volume));
     return Math.pow(clamped, 0.95) * ceiling;
   }
+}
+
+let sharedMeditationAudioEngine: MeditationAudioEngine | null = null;
+
+/**
+ * Returns a shared, lazily created `MeditationAudioEngine` instance so
+ * switching between Timer, Breathing, Retention, and Guided sessions preserves
+ * the unlocked iOS Safari AudioContext and decoded in-RAM acoustic buffers.
+ */
+export function getSharedMeditationAudioEngine(): MeditationAudioEngine {
+  if (!sharedMeditationAudioEngine) {
+    sharedMeditationAudioEngine = new MeditationAudioEngine();
+  }
+  return sharedMeditationAudioEngine;
 }

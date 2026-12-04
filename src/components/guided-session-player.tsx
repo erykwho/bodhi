@@ -33,7 +33,10 @@ import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
 import { useSessionBackGuard } from "@/components/navigation-provider";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import { DEFAULT_END_BELL_ID, type BellSoundId } from "@/lib/audio/sounds";
 import {
   saveMeditationSession,
@@ -55,7 +58,7 @@ import {
   formatBytesLabel,
   getOfflineGuidedServerSnapshot,
   getOfflineGuidedSnapshot,
-  getOfflineTrackAudioBlobUrl,
+  resolveOfflineAudioSource,
   removeTrackAudioOffline,
   saveTrackAudioOffline,
   subscribeOfflineGuided,
@@ -414,40 +417,43 @@ export function GuidedSessionPlayer({
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.cancelBellStrikes();
+      audioRef.current?.stopPreview();
       audioRef.current = null;
     };
   }, []);
 
-  // Resolve locally cached Blob URL for saved audio tracks (Airplane Mode playback)
+  // Resolve locally cached offline audio source (SW Range stream preferred, Blob URL fallback)
   useEffect(() => {
     if (!isStreamAudio) return;
     let cancelled = false;
-    let createdUrl: string | null = null;
+    let createdObjectUrl: string | null = null;
 
-    void getOfflineTrackAudioBlobUrl(track.id).then((url) => {
+    void resolveOfflineAudioSource(track.id).then((resolved) => {
       if (cancelled) {
-        if (url) URL.revokeObjectURL(url);
+        if (resolved?.isObjectUrl) URL.revokeObjectURL(resolved.src);
         return;
       }
-      createdUrl = url;
-      setOfflineBlobUrl(url);
-      if (url) {
+      if (resolved?.isObjectUrl) {
+        createdObjectUrl = resolved.src;
+      }
+      setOfflineBlobUrl(resolved?.src ?? null);
+      if (resolved) {
         setPlayerErrorKey(null);
       }
     });
 
     return () => {
       cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
       }
     };
   }, [isSavedOffline, isStreamAudio, track.id]);

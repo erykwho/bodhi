@@ -39,7 +39,10 @@ import {
 } from "@/components/navigation-provider";
 import { SoundPickerSheet } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import type { AmbientSoundId } from "@/lib/audio/sounds";
 import {
   getBreathingPreferencesServerSnapshot,
@@ -205,7 +208,7 @@ export function RetentionBreathing({
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
@@ -216,7 +219,9 @@ export function RetentionBreathing({
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.stopBreathingCue(0.15);
+      audioRef.current?.stopPreview();
+      audioRef.current?.stopAmbient(0.25);
       audioRef.current = null;
     };
   }, []);

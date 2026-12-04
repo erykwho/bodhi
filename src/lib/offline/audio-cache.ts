@@ -361,6 +361,45 @@ export async function removeTrackAudioOffline(trackId: string): Promise<void> {
   });
 }
 
+export interface ResolvedOfflineAudioSource {
+  src: string;
+  isObjectUrl: boolean;
+}
+
+/**
+ * Resolves a locally saved offline track into an `<audio src>` URL.
+ * Prefers streaming directly through the Service Worker (`/_bodhi_offline_audio/*`
+ * with disk-backed `Blob.slice()` HTTP 206 Range support) when the SW controls
+ * the page, avoiding up to 50 MB of RAM duplication; falls back to an Object URL
+ * on uncontrolled first loads or private browsing modes.
+ */
+export async function resolveOfflineAudioSource(
+  trackId: string
+): Promise<ResolvedOfflineAudioSource | null> {
+  if (!isOfflineAudioStorageSupported()) return null;
+
+  try {
+    const cacheKey = buildOfflineAudioCacheKey(trackId);
+    const cache = await window.caches.open(OFFLINE_GUIDED_AUDIO_CACHE_NAME);
+    const response = await cache.match(cacheKey);
+    if (!response) return null;
+
+    if (
+      typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      Boolean(navigator.serviceWorker.controller)
+    ) {
+      return { src: cacheKey, isObjectUrl: false };
+    }
+
+    const blob = await response.blob();
+    if (blob.size <= 0) return null;
+    return { src: URL.createObjectURL(blob), isObjectUrl: true };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads a locally saved DIRECT_AUDIO track from Cache Storage and returns a
  * `blob:` Object URL ready for `<audio src={...}>`. Caller must revoke via `URL.revokeObjectURL`.

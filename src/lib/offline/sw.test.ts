@@ -456,4 +456,38 @@ describe("public/sw.js degraded-network & offline resilience", () => {
     });
     expect(authResult.intercepted).toBe(false);
   });
+
+  it("streams /_bodhi_offline_audio/* strictly from bodhi-user-audio-v1 with HTTP 206 Range support", async () => {
+    const audioPayload = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const harness = createSwHarness(
+      async () => new Response("should-not-hit-network", { status: 500 }),
+      {
+        "bodhi-user-audio-v1": {
+          "/_bodhi_offline_audio/t-offline": new Response(audioPayload, {
+            status: 200,
+            headers: { "Content-Type": "audio/mpeg" },
+          }),
+        },
+      }
+    );
+
+    const rangeRes = await harness.dispatchFetch({
+      url: "/_bodhi_offline_audio/t-offline",
+      headers: new Headers({ Range: "bytes=2-5" }),
+    });
+    expect(rangeRes.intercepted).toBe(true);
+    expect(rangeRes.response?.status).toBe(206);
+    expect(rangeRes.response?.headers.get("Content-Range")).toBe("bytes 2-5/10");
+    expect(rangeRes.response?.headers.get("Content-Length")).toBe("4");
+    expect(new Uint8Array(await rangeRes.response!.arrayBuffer())).toEqual(
+      new Uint8Array([2, 3, 4, 5])
+    );
+
+    const missingRes = await harness.dispatchFetch({
+      url: "/_bodhi_offline_audio/missing",
+    });
+    expect(missingRes.intercepted).toBe(true);
+    expect(missingRes.response?.status).toBe(404);
+    expect(harness.fetchMock).not.toHaveBeenCalled();
+  });
 });

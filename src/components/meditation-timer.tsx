@@ -44,7 +44,10 @@ import {
   type SoundSheetSlot,
 } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import type { AmbientSoundId, BellSoundId } from "@/lib/audio/sounds";
 import { getBreathingPreferencesSnapshot } from "@/lib/breathing/preferences";
 import {
@@ -220,7 +223,7 @@ export function MeditationTimer({
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
@@ -231,7 +234,9 @@ export function MeditationTimer({
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.cancelBellStrikes();
+      audioRef.current?.stopPreview();
+      audioRef.current?.stopAmbient(0.25);
       audioRef.current = null;
     };
   }, []);
