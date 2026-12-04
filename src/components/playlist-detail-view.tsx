@@ -680,7 +680,7 @@ export function PlaylistDetailView({
               value={nameDraft}
               onChange={(event) => setNameDraft(event.target.value)}
               placeholder={m.guided.playlists.namePlaceholder}
-              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm font-medium text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm font-medium text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
             />
             <input
               type="text"
@@ -688,7 +688,7 @@ export function PlaylistDetailView({
               value={descDraft}
               onChange={(event) => setDescDraft(event.target.value)}
               placeholder={m.guided.playlists.descriptionPlaceholder}
-              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
             />
             <div className="flex items-center justify-end gap-2">
               <button
@@ -840,6 +840,7 @@ export function PlaylistDetailView({
             <button
               type="button"
               onClick={() => setIsAddingLibrary(false)}
+              aria-label={m.common.close}
               className="text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
             >
               <X className="h-4 w-4" />

@@ -795,6 +795,15 @@ function RhythmicBreathingPractice({
     ? `${m.breathing.cueModes[cueMode]} · ${m.breathing.hapticsShort}`
     : m.breathing.cueModes[cueMode];
 
+  const livePhaseAnnouncement =
+    sessionPhase === "running"
+      ? m.breathing.live[snapshot.phase]
+      : sessionPhase === "paused"
+        ? m.breathing.live.paused
+        : sessionPhase === "completed"
+          ? m.breathing.live.completed
+          : "";
+
   const isHoldPhase =
     snapshot.phase === "holdIn" || snapshot.phase === "holdOut";
   const outerScale = 0.72 + snapshot.orbScale * 0.34;
@@ -867,7 +876,7 @@ function RhythmicBreathingPractice({
                     key={id}
                     type="button"
                     onClick={() => handleSelectPattern(id)}
-                    className={`h-10 rounded-xl px-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    className={`h-10 min-w-0 truncate rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-1.5 sm:text-xs ${
                       isSelected
                         ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
                         : "border border-black/6 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
@@ -1187,7 +1196,7 @@ function RhythmicBreathingPractice({
                     setNoteInput(event.target.value);
                     setNoteSaved(false);
                   }}
-                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                 />
                 <div className="mt-2 flex items-center justify-between">
                   <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1288,6 +1297,9 @@ function RhythmicBreathingPractice({
         onChangeAmbientVolume={handleAmbientVolumeChange}
         onTogglePreviewAmbient={handleTogglePreviewAmbient}
       />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {livePhaseAnnouncement}
+      </div>
     </>
   );
 }

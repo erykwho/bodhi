@@ -206,7 +206,7 @@ export function AddToPlaylistSheet({
               placeholder={m.guided.playlists.namePlaceholder}
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
-              className="h-10 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-10 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
             <button
               type="submit"

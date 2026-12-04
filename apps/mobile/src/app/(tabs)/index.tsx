@@ -717,6 +717,20 @@ export default function TimerTabScreen() {
                     >
                       {presets.map((preset) => {
                         const active = doesPresetMatchPreferences(preset, prefs);
+                        const confirmDeletePreset = () => {
+                          Alert.alert(
+                            "Delete Preset",
+                            `Remove "${preset.name}"?`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Delete",
+                                style: "destructive",
+                                onPress: () => void deletePreset(preset.id),
+                              },
+                            ]
+                          );
+                        };
                         return (
                           <Pressable
                             key={preset.id}
@@ -732,20 +746,7 @@ export default function TimerTabScreen() {
                                 preset.preferences.openEnded ? "open" : "timer"
                               );
                             }}
-                            onLongPress={() => {
-                              Alert.alert(
-                                "Delete Preset",
-                                `Remove "${preset.name}"?`,
-                                [
-                                  { text: "Cancel", style: "cancel" },
-                                  {
-                                    text: "Delete",
-                                    style: "destructive",
-                                    onPress: () => void deletePreset(preset.id),
-                                  },
-                                ]
-                              );
-                            }}
+                            onLongPress={confirmDeletePreset}
                             style={[
                               styles.presetChip,
                               {
@@ -777,8 +778,10 @@ export default function TimerTabScreen() {
                               </Text>
                             </View>
                             <Pressable
-                              onPress={() => void deletePreset(preset.id)}
+                              onPress={confirmDeletePreset}
                               hitSlop={8}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Delete preset ${preset.name}`}
                             >
                               <Trash2 size={13} color={colors.foregroundMuted} />
                             </Pressable>

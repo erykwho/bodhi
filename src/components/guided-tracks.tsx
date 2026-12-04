@@ -213,6 +213,12 @@ export function GuidedTracks({
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<
+    string | null
+  >(null);
+  const [confirmRemoveOfflineId, setConfirmRemoveOfflineId] = useState<
+    string | null
+  >(null);
   const [togglingFavoriteIds, setTogglingFavoriteIds] = useState<string[]>([]);
   const [downloadingTrackId, setDownloadingTrackId] = useState<string | null>(
     null
@@ -804,6 +810,7 @@ export function GuidedTracks({
 
         setTracks((prev) => prev.filter((item) => item.id !== id));
         setPlaylists((prev) => removeTrackFromPlaylists(prev, id));
+        setConfirmDeleteTrackId((prev) => (prev === id ? null : prev));
         void removeTrackAudioOffline(id);
       } catch {
         setErrorMessage(m.guided.errDeleteTrack);
@@ -1488,65 +1495,106 @@ export function GuidedTracks({
             <ul className="flex flex-col gap-2.5">
               {offlinePlayableTracks.map((track) => {
                 const meta = offlineGuided.savedAudio[track.id];
+                const isConfirmingOfflineRemoval =
+                  confirmRemoveOfflineId === track.id;
                 return (
                   <li
                     key={track.id}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-2xl border p-3 shadow-xs transition-colors",
+                      "flex flex-col gap-2.5 rounded-2xl border p-3 shadow-xs transition-colors",
                       track.isFavorite
                         ? "border-[var(--warm-amber)]/40 bg-[color-mix(in_srgb,var(--surface)_94%,var(--warm-amber)_6%)] hover:border-[var(--warm-amber)]/55 dark:border-[var(--warm-amber)]/35 dark:bg-[color-mix(in_srgb,var(--surface)_92%,var(--warm-amber)_8%)]"
                         : "border-black/6 bg-[var(--surface)] hover:border-[var(--accent)]/35 dark:border-white/10"
                     )}
                   >
-                    <button
-                      type="button"
-                      onClick={() => openTrackPlayer(track.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                        <Music2 className="h-5 w-5" />
-                        <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-white">
-                          <Play className="h-4 w-4 fill-current" />
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => openTrackPlayer(track.id)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                          <Music2 className="h-5 w-5" />
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-white">
+                            <Play className="h-4 w-4 fill-current" />
+                          </span>
+                        </div>
 
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                          {track.title}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-[var(--foreground)]">
+                            {track.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--foreground-muted)]">
+                            {meta && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                {m.guided.savedOfflineBadge(
+                                  formatBytesLabel(meta.bytes)
+                                )}
+                              </span>
+                            )}
+                            {track.author && (
+                              <span className="truncate">{track.author}</span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {track.isFavorite && (
+                        <span
+                          aria-label={m.guided.favoritesSection}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--warm-amber)]"
+                        >
+                          <Star className="h-3.5 w-3.5 fill-current" />
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        data-no-drag="true"
+                        onClick={() =>
+                          setConfirmRemoveOfflineId((prev) =>
+                            prev === track.id ? null : track.id
+                          )
+                        }
+                        aria-label={m.guided.removeOfflineAria(track.title)}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {isConfirmingOfflineRemoval && (
+                      <div
+                        data-no-drag="true"
+                        className="flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3"
+                      >
+                        <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                          {m.guided.removeOfflineConfirm}
                         </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--foreground-muted)]">
-                          {meta && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                              <CheckCircle2 className="h-2.5 w-2.5" />
-                              {m.guided.savedOfflineBadge(
-                                formatBytesLabel(meta.bytes)
-                              )}
-                            </span>
-                          )}
-                          {track.author && (
-                            <span className="truncate">{track.author}</span>
-                          )}
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            data-no-drag="true"
+                            onClick={() => setConfirmRemoveOfflineId(null)}
+                            className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                          >
+                            {m.common.cancel}
+                          </button>
+                          <button
+                            type="button"
+                            data-no-drag="true"
+                            onClick={() => {
+                              setConfirmRemoveOfflineId(null);
+                              void removeTrackAudioOffline(track.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700"
+                          >
+                            {m.common.delete}
+                          </button>
                         </div>
                       </div>
-                    </button>
-
-                    {track.isFavorite && (
-                      <span
-                        aria-label={m.guided.favoritesSection}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--warm-amber)]"
-                      >
-                        <Star className="h-3.5 w-3.5 fill-current" />
-                      </span>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => void removeTrackAudioOffline(track.id)}
-                      aria-label={m.guided.removeOfflineAria(track.title)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </li>
                 );
               })}
@@ -1754,7 +1802,7 @@ export function GuidedTracks({
                 placeholder={m.guided.playlists.namePlaceholder}
                 value={newPlaylistName}
                 onChange={(event) => setNewPlaylistName(event.target.value)}
-                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
             </div>
 
@@ -1774,7 +1822,7 @@ export function GuidedTracks({
                 onChange={(event) =>
                   setNewPlaylistDescription(event.target.value)
                 }
-                className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
             </div>
 
@@ -1983,7 +2031,7 @@ export function GuidedTracks({
               placeholder={m.guided.urlPlaceholder}
               value={urlInput}
               onChange={(event) => handleUrlChange(event.target.value)}
-              className="h-11 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-9 pl-9 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-11 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-9 pl-9 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
             {isResolving && (
               <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-[var(--accent)]" />
@@ -2028,7 +2076,7 @@ export function GuidedTracks({
               placeholder={m.guided.titlePlaceholder}
               value={titleInput}
               onChange={(event) => setTitleInput(event.target.value)}
-              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
           </div>
 
@@ -2072,7 +2120,7 @@ export function GuidedTracks({
               placeholder={m.guided.customTagPlaceholder}
               value={customTagInput}
               onChange={(event) => setCustomTagInput(event.target.value)}
-              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
           </div>
 
@@ -2389,11 +2437,11 @@ export function GuidedTracks({
                       <button
                         type="button"
                         data-no-drag="true"
-                        onClick={() =>
-                          isEditing
-                            ? cancelEditingTrack()
-                            : startEditingTrack(track)
-                        }
+                        onClick={() => {
+                          setConfirmDeleteTrackId(null);
+                          if (isEditing) cancelEditingTrack();
+                          else startEditingTrack(track);
+                        }}
                         aria-label={`${m.common.edit} ${track.title}`}
                         className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] sm:h-8 sm:w-8"
                       >
@@ -2407,9 +2455,14 @@ export function GuidedTracks({
                       <button
                         type="button"
                         data-no-drag="true"
-                        onClick={() => void handleDeleteTrack(track.id)}
+                        onClick={() => {
+                          if (isEditing) cancelEditingTrack();
+                          setConfirmDeleteTrackId((prev) =>
+                            prev === track.id ? null : track.id
+                          );
+                        }}
                         disabled={deletingId === track.id}
-                        aria-label={`Remove ${track.title}`}
+                        aria-label={m.guided.removeTrackAria(track.title)}
                         className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400 sm:h-8 sm:w-8"
                       >
                         {deletingId === track.id ? (
@@ -2420,6 +2473,40 @@ export function GuidedTracks({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Delete Track Confirmation */}
+                  {confirmDeleteTrackId === track.id && (
+                    <div
+                      data-no-drag="true"
+                      className="flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3"
+                    >
+                      <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                        {m.guided.deleteTrackConfirm}
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          data-no-drag="true"
+                          onClick={() => setConfirmDeleteTrackId(null)}
+                          className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                        >
+                          {m.common.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          data-no-drag="true"
+                          disabled={deletingId === track.id}
+                          onClick={() => void handleDeleteTrack(track.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {deletingId === track.id && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          {m.common.delete}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Inline Title & Tags Editor */}
                   {isEditing && (
@@ -2435,7 +2522,7 @@ export function GuidedTracks({
                           setEditTitleDraft(event.target.value)
                         }
                         placeholder={m.guided.editTrackTitlePlaceholder}
-                        className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                        className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
                       />
 
                       <div className="flex flex-wrap gap-1.5">
@@ -2480,7 +2567,7 @@ export function GuidedTracks({
                           onChange={(event) =>
                             setEditCustomTagDraft(event.target.value)
                           }
-                          className="h-8 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                          className="h-8 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
                         />
                         <button
                           type="button"

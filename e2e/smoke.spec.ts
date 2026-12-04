@@ -22,12 +22,12 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.goto("/");
     await expect(page.getByText("Bodhi", { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     // Select 5m preset and start session
     await page.getByRole("button", { name: "5m", exact: true }).click();
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
 
     // Wait for running or warmup phase controls
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
@@ -52,7 +52,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     expect(errors).toEqual([]);
@@ -95,7 +95,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     // Clicking Begin Session while editing commits and starts immediately
     await editDurationTrigger.click();
     await durationInput.fill("12");
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(page.getByText("12:00", { exact: true })).toBeVisible();
@@ -122,11 +122,11 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     expect(openBox).not.toBeNull();
     expect(Math.abs((openBox?.y ?? 0) - (timerBox?.y ?? 0))).toBeLessThanOrEqual(2);
 
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     // Configure 3x closing bell strikes in End sound picker
@@ -150,7 +150,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.getByRole("button", { name: "4-7-8", exact: true }).click();
     await expect(page.getByLabel("4 · 7 · 8")).toBeVisible();
 
-    await page.getByRole("button", { name: "Iniciar Respiração" }).click();
+    await page.getByRole("button", { name: "Iniciar respiração" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
 
     await page.getByRole("button", { name: "Escurecer tela" }).click();
@@ -163,7 +163,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Respiração" })
+      page.getByRole("button", { name: "Iniciar respiração" })
     ).toBeVisible();
 
     // Switch to Retention breathing mode and verify dial alignment + protocol flow
@@ -176,22 +176,22 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     ).toBeLessThanOrEqual(2);
 
     // Customize rounds, pace, and protocol sheet
-    await page.getByRole("button", { name: "Aumentar 1 round" }).click();
+    await page.getByRole("button", { name: "Aumentar 1 rodada" }).click();
     await expect(page.getByLabel("4 × 30")).toBeVisible();
     await page.getByRole("button", { name: "Rápido", exact: true }).click();
     await page.getByRole("button", { name: /^Protocolo/ }).click();
     await expect(page.getByRole("dialog").getByRole("switch")).toHaveCount(0);
     await page.getByRole("button", { name: "20", exact: true }).click();
-    await page.getByRole("button", { name: "Concluir", exact: true }).click();
+    await page.getByRole("button", { name: "Pronto", exact: true }).click();
     await expect(page.getByLabel("4 × 20")).toBeVisible();
 
     // Start Retention session -> skip to empty-lung hold -> trigger recovery -> Zen Dim -> finish
-    await page.getByRole("button", { name: "Iniciar Retenção" }).click();
+    await page.getByRole("button", { name: "Iniciar retenção" }).click();
     await expect(page.getByRole("button", { name: "Segurar agora" })).toBeVisible();
 
     await page.getByRole("button", { name: "Segurar agora" }).click();
     await expect(
-      page.getByRole("button", { name: "Inspirar e Recuperar" }).first()
+      page.getByRole("button", { name: "Inspirar e recuperar" }).first()
     ).toBeVisible();
     const holdHint = page.getByText("Toque quando quiser inspirar");
     const holdRing = page.locator('svg[width="152"]');
@@ -204,7 +204,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     expect(ringBox).not.toBeNull();
     expect(hintBox!.y).toBeGreaterThanOrEqual(ringBox!.y + ringBox!.height);
 
-    await page.getByRole("button", { name: "Inspirar e Recuperar" }).last().click();
+    await page.getByRole("button", { name: "Inspirar e recuperar" }).last().click();
     await expect(page.getByText("Inspire fundo")).toBeVisible();
 
     await page.getByRole("button", { name: "Escurecer tela" }).click();
@@ -214,7 +214,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Retenção" })
+      page.getByRole("button", { name: "Iniciar retenção" })
     ).toBeVisible();
 
     expect(errors).toEqual([]);
@@ -229,7 +229,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     // Open Background sound picker sheet and select Gentle Rain (Chuva Suave)
     await page.getByRole("button", { name: /Fundo/ }).click();
-    await expect(page.getByText("Som de Fundo")).toBeVisible();
+    await expect(page.getByText("Som de fundo")).toBeVisible();
     await page.getByRole("button", { name: "Chuva Suave", exact: true }).click();
     await page.getByRole("button", { name: "Fechar seletor de som" }).click();
     await expect(page.getByRole("button", { name: /Chuva Suave/ })).toBeVisible();
@@ -293,7 +293,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await menu.getByRole("menuitemradio", { name: "English" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(
-      page.getByRole("button", { name: "Begin Session" })
+      page.getByRole("button", { name: "Begin session" })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Guided" })).toBeVisible();
     await expect(page.getByRole("button", { name: "History" })).toBeVisible();
@@ -305,7 +305,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.getByRole("menuitemradio", { name: "Español" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "es");
     await expect(
-      page.getByRole("button", { name: "Iniciar Sesión" })
+      page.getByRole("button", { name: "Iniciar sesión" })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Guiadas" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Historial" })).toBeVisible();
@@ -333,7 +333,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "es");
     await expect(
-      page.getByRole("button", { name: "Iniciar Sesión" })
+      page.getByRole("button", { name: "Iniciar sesión" })
     ).toBeVisible();
     const afterReloadIsDark = await page
       .locator("html")
@@ -382,17 +382,17 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await page.getByRole("button", { name: "Guiadas" }).click();
     await expect(
-      page.getByRole("heading", { name: "Meditações Guiadas" })
+      page.getByRole("heading", { name: "Meditações guiadas" })
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Histórico" }).click();
     await expect(
-      page.getByRole("heading", { name: "Histórico de Meditação" })
+      page.getByRole("heading", { name: "Histórico de meditação" })
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Timer", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     expect(errors).toEqual([]);
@@ -404,7 +404,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
   }) => {
     await page.goto("/");
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     await context.setOffline(true);
@@ -414,11 +414,11 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await expect(page.getByText("Offline · Timer pronto")).toBeVisible();
 
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
     await page.getByRole("button", { name: "Encerrar" }).click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
   });
 
@@ -430,7 +430,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
 
     await page.goto("/");
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     // Wait for Service Worker to become active and precache "/" + its /_next/static/* chunks
@@ -461,9 +461,9 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await context.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
     await page.getByRole("button", { name: "Encerrar" }).click();
 
@@ -606,12 +606,12 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     // Verify queue indicator, default auto-advance OFF, and manual Next Track switch
     await expect(page.getByText("Faixa 1 de 2")).toBeVisible();
     const autoAdvanceBtn = page.getByRole("button", {
-      name: /Avanço automático: Off/i,
+      name: /Avanço automático: Desativado/i,
     });
     await expect(autoAdvanceBtn).toBeVisible();
     await autoAdvanceBtn.click();
     await expect(
-      page.getByRole("button", { name: /Avanço automático: On/i })
+      page.getByRole("button", { name: /Avanço automático: Ativado/i })
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Próxima", exact: true }).click();
@@ -647,31 +647,31 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.getByRole("button", { name: "Histórico" }).click();
     await expect(page).toHaveURL(/\/\?tab=history$/);
     await expect(
-      page.getByRole("heading", { name: "Histórico de Meditação" })
+      page.getByRole("heading", { name: "Histórico de meditação" })
     ).toBeVisible();
 
     // Reloading preserves the active History tab
     await page.reload();
     await expect(page).toHaveURL(/\/\?tab=history$/);
     await expect(
-      page.getByRole("heading", { name: "Histórico de Meditação" })
+      page.getByRole("heading", { name: "Histórico de meditação" })
     ).toBeVisible();
 
     // Step Back through the full navigation stack
     await page.goBack();
     await expect(page).toHaveURL(/\/\?tab=guided$/);
     await expect(
-      page.getByRole("heading", { name: "Meditações Guiadas" })
+      page.getByRole("heading", { name: "Meditações guiadas" })
     ).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/\/\?mode=breathe&breath=retention$/);
-    await expect(page.getByRole("button", { name: "Iniciar Retenção" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Iniciar retenção" })).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(/\/\?mode=breathe$/);
     await expect(
-      page.getByRole("button", { name: "Iniciar Respiração" })
+      page.getByRole("button", { name: "Iniciar respiração" })
     ).toBeVisible();
 
     await page.goBack();
@@ -694,15 +694,15 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await expect(page).toHaveURL(/\/$/);
 
     await page.getByRole("button", { name: /Fundo/ }).click();
-    await expect(page.getByText("Som de Fundo")).toBeVisible();
+    await expect(page.getByText("Som de fundo")).toBeVisible();
 
     await page.goBack();
-    await expect(page.getByText("Som de Fundo")).toBeHidden();
+    await expect(page.getByText("Som de fundo")).toBeHidden();
     await expect(page).toHaveURL(/\/$/);
 
     await page.goForward();
     await page.waitForTimeout(150);
-    await expect(page.getByText("Som de Fundo")).toBeHidden();
+    await expect(page.getByText("Som de fundo")).toBeHidden();
     await expect(page).toHaveURL(/\/$/);
 
     expect(errors).toEqual([]);
@@ -783,13 +783,13 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await swipeMain(300, 110);
     await expect(page).toHaveURL(/\/\?tab=guided$/);
     await expect(
-      page.getByRole("heading", { name: "Meditações Guiadas" })
+      page.getByRole("heading", { name: "Meditações guiadas" })
     ).toBeVisible();
 
     await swipeMain(300, 110);
     await expect(page).toHaveURL(/\/\?tab=history$/);
     await expect(
-      page.getByRole("heading", { name: "Histórico de Meditação" })
+      page.getByRole("heading", { name: "Histórico de meditação" })
     ).toBeVisible();
 
     // Swipe right: History -> Guided -> Timer
@@ -800,7 +800,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await expect(page).toHaveURL(/\/$/);
 
     // Active session guard: disable tab swipe, Back wakes Zen Dim first, then exits cleanly if < 10s
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
 
     // Horizontal swipe must be ignored while session is active
@@ -821,7 +821,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     // Trigger Back again (< 10s) -> exits active timer cleanly back to idle setup
     await page.goBack();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     // Seed offline playlist to verify Playlist Detail swipe-right back + Player Back/Forward
@@ -945,7 +945,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     });
     await durationInput.fill("1");
     await durationInput.press("Enter");
-    await page.getByRole("button", { name: "Iniciar Sessão" }).click();
+    await page.getByRole("button", { name: "Iniciar sessão" }).click();
     await expect(page.getByRole("button", { name: "Pausar" })).toBeVisible();
 
     // Advance past the default 5s warm-up into active meditation, then past 1 minute
@@ -954,7 +954,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     await page.clock.fastForward(61_000);
 
     await expect(
-      page.getByRole("heading", { name: "Sessão Concluída" })
+      page.getByRole("heading", { name: "Sessão concluída" })
     ).toBeVisible();
     await expect(page.getByText(/presença e calma/i)).toHaveCount(0);
 
@@ -970,7 +970,7 @@ test.describe("Bodhi E2E Smoke Suite (Mobile PWA)", () => {
     // Back to home returns to the idle timer screen
     await backHomeButton.click();
     await expect(
-      page.getByRole("button", { name: "Iniciar Sessão" })
+      page.getByRole("button", { name: "Iniciar sessão" })
     ).toBeVisible();
 
     expect(errors).toEqual([]);

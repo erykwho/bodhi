@@ -1145,6 +1145,19 @@ export function MeditationTimer({
     [isAuthenticated, isOnline, setPresets]
   );
 
+  const livePhaseAnnouncement =
+    phase === "warmup"
+      ? m.timer.live.warmup
+      : phase === "running"
+        ? openEnded
+          ? m.timer.live.activeOpen
+          : m.timer.live.active
+        : phase === "paused"
+          ? m.timer.live.paused
+          : phase === "completed"
+            ? m.timer.live.completed
+            : "";
+
   return (
     <>
       {/* Subtle 3-option sub-mode pill (hidden whenever any session is active) */}
@@ -1349,7 +1362,7 @@ export function MeditationTimer({
               <section className="flex flex-col gap-3">
                 {/* Warm-up Selector */}
                 <div className="flex items-center justify-between gap-3 rounded-2xl border border-black/6 bg-[var(--surface)] px-4 py-3 dark:border-white/10">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-[var(--foreground)]">
                       {m.timer.warmup}
                     </p>
@@ -1358,7 +1371,7 @@ export function MeditationTimer({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-muted)] p-1">
+                  <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-muted)] p-1">
                     {WARMUP_OPTIONS_SECONDS.map((seconds) => {
                       const isSelected = warmupSeconds === seconds;
                       return (
@@ -1646,7 +1659,7 @@ export function MeditationTimer({
                         setNoteInput(event.target.value);
                         setNoteSaved(false);
                       }}
-                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                     />
                     <div className="mt-2 flex items-center justify-between">
                       <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1690,6 +1703,10 @@ export function MeditationTimer({
               </div>
             </div>
           )}
+
+          <div className="sr-only" aria-live="polite" aria-atomic="true">
+            {livePhaseAnnouncement}
+          </div>
 
           <SoundPickerSheet
             slot={phase === "idle" ? activeSoundSheet : null}

@@ -157,7 +157,7 @@ export function PresetStrip({
             placeholder={m.presets.placeholder}
             value={nameDraft}
             onChange={(event) => setNameDraft(event.target.value)}
-            className="h-8 min-w-0 flex-1 rounded-lg bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70"
+            className="h-8 min-w-0 flex-1 rounded-lg bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70"
           />
           <button
             type="button"

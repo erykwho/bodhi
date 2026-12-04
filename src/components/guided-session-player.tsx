@@ -1322,7 +1322,7 @@ export function GuidedSessionPlayer({
                   setNoteInput(event.target.value);
                   setNoteSaved(false);
                 }}
-                className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
               <div className="mt-2 flex items-center justify-between">
                 <span className="text-[11px] text-[var(--foreground-muted)]">

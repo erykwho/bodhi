@@ -250,6 +250,7 @@ export function SoundPickerSheet({
                           <button
                             key={strikes}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => onSelectEndBellStrikes(strikes)}
                             className={`rounded-md px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
                               active

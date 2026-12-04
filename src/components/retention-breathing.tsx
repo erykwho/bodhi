@@ -1060,6 +1060,23 @@ export function RetentionBreathing({
     sessionPhase === "running" &&
     earlyFinishElapsedSec === null;
 
+  const liveStageAnnouncement =
+    sessionPhase === "running"
+      ? stage === "power"
+        ? m.breathing.live.powerBreaths(currentRound, totalRounds)
+        : stage === "retention"
+          ? m.breathing.live.retention
+          : stage === "recoveryInhale"
+            ? m.breathing.live.recoveryInhale
+            : stage === "recoveryHold"
+              ? m.breathing.live.recoveryHold
+              : m.breathing.live.recoveryExhale
+      : sessionPhase === "paused"
+        ? m.breathing.live.paused
+        : sessionPhase === "completed"
+          ? m.breathing.live.completed
+          : "";
+
   return (
     <>
       {sessionPhase === "idle" && (
@@ -1585,7 +1602,7 @@ export function RetentionBreathing({
                     setNoteInput(event.target.value);
                     setNoteSaved(false);
                   }}
-                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                 />
                 <div className="mt-2 flex items-center justify-between">
                   <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1690,6 +1707,9 @@ export function RetentionBreathing({
         onChangeAmbientVolume={handleAmbientVolumeChange}
         onTogglePreviewAmbient={handleTogglePreviewAmbient}
       />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveStageAnnouncement}
+      </div>
     </>
   );
 }

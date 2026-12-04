@@ -60,7 +60,7 @@ export function EarlyFinishCard({
           placeholder={m.timer.optionalNotePlaceholder}
           value={noteValue}
           onChange={(event) => onChangeNote(event.target.value)}
-          className="mt-2.5 w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+          className="mt-2.5 w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
         />
       )}
 

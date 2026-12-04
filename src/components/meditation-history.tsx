@@ -98,6 +98,9 @@ export function MeditationHistory({
   const [noteDraft, setNoteDraft] = useState<string>("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<
+    string | null
+  >(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const userId = user?.id ?? null;
@@ -284,6 +287,7 @@ export function MeditationHistory({
           removePendingSession(userId, id);
         }
         onSessionDeleted(id);
+        setConfirmDeleteSessionId((prev) => (prev === id ? null : prev));
         setDeletingId(null);
         return;
       }
@@ -300,6 +304,7 @@ export function MeditationHistory({
         }
 
         onSessionDeleted(id);
+        setConfirmDeleteSessionId((prev) => (prev === id ? null : prev));
       } catch {
         setErrorMessage(m.history.errDeleteSession);
       } finally {
@@ -351,7 +356,11 @@ export function MeditationHistory({
     <section className="flex flex-1 flex-col gap-3.5 py-1">
       {/* Single-row Period Filter & Manual Log / Export Actions */}
       <div className="flex items-center justify-between gap-2">
-        <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5">
+        <div
+          role="tablist"
+          aria-label={m.history.periodFilterAria}
+          className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
+        >
           {PERIOD_IDS.map((periodId) => {
             const isActive = period === periodId && !selectedDateKey;
             const label = periodId === "all" ? m.common.all : periodId;
@@ -359,6 +368,8 @@ export function MeditationHistory({
               <button
                 key={periodId}
                 type="button"
+                role="tab"
+                aria-selected={period === periodId}
                 onClick={() => {
                   setSelectedDateKey(null);
                   setPeriod(periodId);
@@ -457,7 +468,7 @@ export function MeditationHistory({
                 max={toLocalDateKey(new Date())}
                 value={manualDate}
                 onChange={(event) => setManualDate(event.target.value)}
-                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
               />
             </label>
 
@@ -470,7 +481,7 @@ export function MeditationHistory({
                 max={MAX_DURATION_MINUTES}
                 value={manualMinutes}
                 onChange={(event) => setManualMinutes(event.target.value)}
-                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] tabular-nums outline-none focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] tabular-nums outline-none focus:border-[var(--accent)] dark:border-white/12"
               />
             </label>
           </div>
@@ -481,7 +492,7 @@ export function MeditationHistory({
             placeholder={m.timer.optionalNotePlaceholder}
             value={manualNote}
             onChange={(event) => setManualNote(event.target.value)}
-            className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+            className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
           />
 
           <button
@@ -636,9 +647,11 @@ export function MeditationHistory({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        isEditing ? cancelEditing() : startEditingNote(session)
-                      }
+                      onClick={() => {
+                        setConfirmDeleteSessionId(null);
+                        if (isEditing) cancelEditing();
+                        else startEditingNote(session);
+                      }}
                       disabled={!canMutate}
                       title={canMutate ? undefined : m.history.reconnectToEdit}
                       aria-label={
@@ -657,7 +670,12 @@ export function MeditationHistory({
 
                     <button
                       type="button"
-                      onClick={() => void handleDeleteSession(session.id)}
+                      onClick={() => {
+                        if (isEditing) cancelEditing();
+                        setConfirmDeleteSessionId((prev) =>
+                          prev === session.id ? null : session.id
+                        );
+                      }}
                       disabled={deletingId === session.id || !canMutate}
                       title={
                         canMutate ? undefined : m.history.reconnectToDelete
@@ -673,6 +691,35 @@ export function MeditationHistory({
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Delete Session Confirmation */}
+                {confirmDeleteSessionId === session.id && (
+                  <div className="mt-2.5 flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3">
+                    <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                      {m.history.deleteSessionConfirm}
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSessionId(null)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                      >
+                        {m.common.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === session.id}
+                        onClick={() => void handleDeleteSession(session.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {deletingId === session.id && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        {m.common.delete}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Existing note */}
                 {!isEditing && session.note && (
@@ -690,7 +737,7 @@ export function MeditationHistory({
                       placeholder={m.history.reflectionPlaceholder}
                       value={noteDraft}
                       onChange={(event) => setNoteDraft(event.target.value)}
-                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                     />
                     <div className="flex justify-end gap-2">
                       <button

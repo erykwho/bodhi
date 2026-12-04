@@ -753,6 +753,7 @@ function BodhiShellContent({
             <button
               type="button"
               onClick={() => selectTab("timer")}
+              aria-current={mode === "timer" ? "page" : undefined}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "timer"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -765,6 +766,7 @@ function BodhiShellContent({
             <button
               type="button"
               onClick={() => selectTab("guided")}
+              aria-current={mode === "guided" ? "page" : undefined}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "guided"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
@@ -777,6 +779,7 @@ function BodhiShellContent({
             <button
               type="button"
               onClick={() => selectTab("history")}
+              aria-current={mode === "history" ? "page" : undefined}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 mode === "history"
                   ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"

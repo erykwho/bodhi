@@ -256,7 +256,7 @@ export function PlaylistImportPanel({
                 setUrlInput(event.target.value);
                 setErrorMessage(null);
               }}
-              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-3 pl-9 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-3 pl-9 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
           </div>
           <button
@@ -332,7 +332,7 @@ export function PlaylistImportPanel({
                   placeholder={m.guided.playlists.namePlaceholder}
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}
-                  className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                  className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                 />
                 <input
                   type="text"
@@ -340,7 +340,7 @@ export function PlaylistImportPanel({
                   placeholder={m.guided.playlists.descriptionPlaceholder}
                   value={newDescription}
                   onChange={(event) => setNewDescription(event.target.value)}
-                  className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                  className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                 />
               </div>
             ) : (
@@ -348,7 +348,7 @@ export function PlaylistImportPanel({
                 value={targetPlaylistId || playlists[0]?.id || ""}
                 onChange={(event) => setTargetPlaylistId(event.target.value)}
                 aria-label={m.guided.playlists.selectExistingPlaylist}
-                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
               >
                 {playlists.map((playlist) => (
                   <option key={playlist.id} value={playlist.id}>
