@@ -132,7 +132,7 @@ function applyThemeToDOM(theme: Theme) {
   if (metaThemeColor) {
     metaThemeColor.setAttribute(
       "content",
-      theme === "dark" ? "#151917" : "#4A6B5D"
+      theme === "dark" ? "#151917" : "#f5f2eb"
     );
   }
 }

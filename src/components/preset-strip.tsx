@@ -173,7 +173,7 @@ export function PresetStrip({
           <button
             type="submit"
             disabled={isSaving || !sanitizePresetName(nameDraft)}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] disabled:opacity-45 dark:text-[#151917]"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-45"
           >
             {isSaving ? (
               <Loader2 className="h-3 w-3 animate-spin" />

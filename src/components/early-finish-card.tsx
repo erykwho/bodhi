@@ -78,7 +78,7 @@ export function EarlyFinishCard({
             type="button"
             onClick={onSave}
             disabled={isSaving}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isSaving ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -91,7 +91,7 @@ export function EarlyFinishCard({
           <button
             type="button"
             onClick={onResume ?? onDiscard}
-            className="flex h-10 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+            className="flex h-10 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
           >
             {m.timer.keepPracticing}
           </button>

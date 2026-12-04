@@ -356,7 +356,7 @@ export function MeditationHistory({
               <button
                 type="submit"
                 disabled={!isOnline}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
               >
                 <LogIn className="h-4 w-4" />
                 {isOnline
@@ -415,7 +415,7 @@ export function MeditationHistory({
               setShowExportMenu(false);
               setIsLoggingManual((prev) => !prev);
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] whitespace-nowrap transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] whitespace-nowrap transition-colors hover:bg-[var(--accent-strong)]"
           >
             {isLoggingManual ? (
               <>
@@ -520,7 +520,7 @@ export function MeditationHistory({
           <button
             type="submit"
             disabled={isSavingManual}
-            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isSavingManual ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -779,7 +779,7 @@ export function MeditationHistory({
                         type="button"
                         onClick={() => void handleSaveNote(session.id)}
                         disabled={savingId === session.id}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-50 dark:text-[#151917]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-50"
                       >
                         {savingId === session.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />

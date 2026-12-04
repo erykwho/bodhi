@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useI18n } from "@/components/i18n-provider";
 
 interface ZenDimOverlayProps {
@@ -25,12 +26,30 @@ export function ZenDimOverlay({
   const haloScale =
     breathingScale !== null ? 0.72 + breathingScale * 0.42 : 1;
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onWake();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onWake]);
+
   return (
     <button
       type="button"
       onClick={onWake}
       aria-label={m.timer.wakeDimmedAria}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#050605] px-8 text-center focus:outline-none"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[var(--oled-black)] px-8 text-center"
     >
       {breathingScale !== null && (
         <div

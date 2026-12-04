@@ -14,9 +14,13 @@
   --foreground: #232a26;
   --foreground-muted: #5c665f;
   --accent: #4a6b5d;
+  --accent-foreground: #fcfaf6;
   --accent-strong: #3b584b;
   --accent-soft: #e3ebe6;
   --warm-amber: #c88a55;
+  --border: rgba(35, 42, 38, 0.10);
+  --danger: #b84b44;
+  --oled-black: #000000;
   color-scheme: light;
 }
 
@@ -27,9 +31,13 @@
   --foreground: #eceae4;
   --foreground-muted: #9aa69e;
   --accent: #7da390;
+  --accent-foreground: #151917;
   --accent-strong: #92b6a4;
   --accent-soft: #24322b;
   --warm-amber: #d49b63;
+  --border: rgba(236, 234, 228, 0.10);
+  --danger: #e06c64;
+  --oled-black: #000000;
   color-scheme: dark;
 }
 

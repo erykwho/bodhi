@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "A calm, distraction-free meditation timer with singing bowl bells and ambient soundscapes.",
     start_url: "/",
     display: "standalone",
-    background_color: "#F5F2EB",
-    theme_color: "#4A6B5D",
+    background_color: "#f5f2eb",
+    theme_color: "#f5f2eb",
     orientation: "portrait",
     icons: [
       {

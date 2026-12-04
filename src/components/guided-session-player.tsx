@@ -47,6 +47,7 @@ import {
   formatSessionDuration,
 } from "@/lib/history/stats";
 import type { MeditationSessionItem } from "@/lib/history/types";
+import { isPendingSessionId } from "@/lib/offline/queue";
 import {
   clearMediaSession,
   setMediaSessionActionHandlers,
@@ -1315,7 +1316,9 @@ export function GuidedSessionPlayer({
             {savedSessionId && (
               <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 <Check className="h-3 w-3" />
-                {m.guided.player.savedToHistory}
+                {isPendingSessionId(savedSessionId)
+                  ? m.timer.savedOffline
+                  : m.guided.player.savedToHistory}
               </p>
             )}
           </div>
@@ -1341,7 +1344,7 @@ export function GuidedSessionPlayer({
                   type="button"
                   onClick={() => void handleSaveCompletedNote()}
                   disabled={isSavingNote || !noteInput.trim()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                 >
                   {isSavingNote ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -1359,7 +1362,7 @@ export function GuidedSessionPlayer({
             <button
               type="button"
               onClick={() => playlistContext.onNextTrack(true)}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               <SkipForward className="h-4 w-4 shrink-0" />
               <span className="truncate">
@@ -1388,7 +1391,7 @@ export function GuidedSessionPlayer({
               className={`flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-semibold transition-colors ${
                 playlistContext?.hasNext
                   ? "border border-black/8 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
-                  : "bg-[var(--accent)] text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                  : "bg-[var(--accent)] text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
               }`}
             >
               <RotateCcw className="h-4 w-4" />
@@ -1507,7 +1510,7 @@ export function GuidedSessionPlayer({
                   <button
                     type="button"
                     onClick={handleTrackCompleted}
-                    className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                   >
                     <Check className="h-3.5 w-3.5" />
                     {m.guided.player.completeSession}
@@ -1548,7 +1551,7 @@ export function GuidedSessionPlayer({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={handleStartExternalSession}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                     >
                       {m.guided.player.openExternalAndTrack(providerName)}
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1558,7 +1561,7 @@ export function GuidedSessionPlayer({
                       href={track.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                     >
                       {m.guided.player.openOriginal}
                       <ExternalLink className="h-3.5 w-3.5" />

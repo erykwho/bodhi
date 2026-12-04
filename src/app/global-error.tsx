@@ -2,6 +2,8 @@
 
 import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
+import { BODHI_COLORS } from "@bodhi/core/theme";
+import { THEME_STORAGE_KEY } from "@/components/theme-provider";
 import { getMessages, resolveLocale } from "@/lib/i18n/locale";
 import { LOCALE_STORAGE_KEY } from "@/lib/i18n/types";
 
@@ -19,6 +21,19 @@ function readStoredLocaleSafe() {
   }
 }
 
+function readThemeModeSafe(): "light" | "dark" {
+  try {
+    if (typeof window === "undefined") return "light";
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light") return stored;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  } catch {
+    return "light";
+  }
+}
+
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
   useEffect(() => {
     Sentry.captureException(error);
@@ -26,10 +41,12 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
   }, [error]);
 
   const locale = readStoredLocaleSafe();
+  const themeMode = readThemeModeSafe();
+  const palette = BODHI_COLORS[themeMode];
   const m = getMessages(locale);
 
   return (
-    <html lang={locale}>
+    <html lang={locale} className={themeMode === "dark" ? "dark" : undefined}>
       <body
         style={{
           margin: 0,
@@ -38,8 +55,8 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
           alignItems: "center",
           justifyContent: "center",
           padding: "24px",
-          backgroundColor: "#f7f4ee",
-          color: "#222623",
+          backgroundColor: palette.background,
+          color: palette.foreground,
           fontFamily:
             'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         }}
@@ -49,8 +66,8 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
             width: "100%",
             maxWidth: "380px",
             borderRadius: "24px",
-            backgroundColor: "#fcfaf6",
-            border: "1px solid rgba(0, 0, 0, 0.08)",
+            backgroundColor: palette.surface,
+            border: `1px solid ${palette.border}`,
             padding: "24px",
             textAlign: "center",
           }}
@@ -64,7 +81,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               marginBottom: "20px",
               fontSize: "14px",
               lineHeight: 1.5,
-              color: "#5f6660",
+              color: palette.foregroundMuted,
             }}
           >
             {m.errorBoundary.body}
@@ -82,9 +99,9 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               style={{
                 height: "44px",
                 borderRadius: "14px",
-                border: "1px solid rgba(0, 0, 0, 0.1)",
-                backgroundColor: "#f7f4ee",
-                color: "#222623",
+                border: `1px solid ${palette.border}`,
+                backgroundColor: palette.background,
+                color: palette.foreground,
                 fontSize: "13px",
                 fontWeight: 500,
                 cursor: "pointer",
@@ -99,8 +116,8 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                 height: "44px",
                 borderRadius: "14px",
                 border: "none",
-                backgroundColor: "#5b7c65",
-                color: "#fcfaf6",
+                backgroundColor: palette.accent,
+                color: palette.accentForeground,
                 fontSize: "13px",
                 fontWeight: 600,
                 cursor: "pointer",

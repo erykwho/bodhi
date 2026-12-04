@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ListMusic, Loader2, Plus, X } from "lucide-react";
 import { useI18n } from "@/components/i18n-provider";
 import { MAX_PLAYLIST_NAME_LENGTH } from "@/lib/tracks/playlists";
@@ -104,9 +104,27 @@ export function AddToPlaylistSheet({
     }
   };
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 backdrop-blur-xs sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -114,7 +132,7 @@ export function AddToPlaylistSheet({
         aria-modal="true"
         aria-label={m.guided.playlists.addToPlaylistTitle}
         onClick={(event) => event.stopPropagation()}
-        className="flex w-full max-w-md flex-col gap-3.5 rounded-3xl border border-black/8 bg-[var(--surface)] p-5 shadow-xl dark:border-white/10"
+        className="flex w-full max-w-md flex-col gap-3.5 rounded-t-3xl border border-black/8 bg-[var(--surface)] px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-3xl sm:p-5 dark:border-white/10"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -129,7 +147,7 @@ export function AddToPlaylistSheet({
             type="button"
             onClick={onClose}
             aria-label={m.common.done}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-muted)] text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-muted)] text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -175,7 +193,7 @@ export function AddToPlaylistSheet({
                     <span
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                         isIn
-                          ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                           : "border-black/20 dark:border-white/25"
                       }`}
                     >
@@ -211,7 +229,7 @@ export function AddToPlaylistSheet({
             <button
               type="submit"
               disabled={isCreating || !newName.trim()}
-              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
             >
               {isCreating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

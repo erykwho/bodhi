@@ -1192,7 +1192,7 @@ export function RetentionBreathing({
                     onClick={() => handleSelectPace(paceId)}
                     className={`h-10 rounded-xl px-2 text-xs font-medium whitespace-nowrap transition-colors ${
                       isSelected
-                        ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                         : "border border-black/6 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                     }`}
                   >
@@ -1287,7 +1287,7 @@ export function RetentionBreathing({
             <button
               type="button"
               onClick={handleStart}
-              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99] dark:text-[#151917]"
+              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99]"
             >
               <Play className="h-4 w-4 fill-current" />
               {m.breathing.beginRetention}
@@ -1528,7 +1528,7 @@ export function RetentionBreathing({
                   <button
                     type="button"
                     onClick={handleEndRetention}
-                    className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99] dark:text-[#151917]"
+                    className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99]"
                   >
                     <Wind className="h-4 w-4" />
                     {m.breathing.inhaleAndRecover}
@@ -1549,7 +1549,7 @@ export function RetentionBreathing({
                     <button
                       type="button"
                       onClick={handleResume}
-                      className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                      className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                     >
                       <Play className="h-4 w-4 fill-current" />
                       {m.timer.resume}
@@ -1561,7 +1561,7 @@ export function RetentionBreathing({
                       className={`flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-semibold transition-colors ${
                         isRetentionTapTarget
                           ? "border border-black/8 bg-[var(--surface)] font-medium text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
-                          : "bg-[var(--accent)] text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                          : "bg-[var(--accent)] text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
                       }`}
                     >
                       <Pause className="h-4 w-4 fill-current" />
@@ -1669,7 +1669,7 @@ export function RetentionBreathing({
                     type="button"
                     onClick={() => void handleSaveCompletedNote()}
                     disabled={isSavingNote || !noteInput.trim()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                   >
                     {isSavingNote ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1699,7 +1699,7 @@ export function RetentionBreathing({
                 className={`flex h-11 items-center justify-center gap-2 rounded-2xl px-3 text-sm transition-colors ${
                   onContinueToMeditation
                     ? "border border-black/8 bg-[var(--surface)] font-medium text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
-                    : "bg-[var(--accent)] font-semibold text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    : "bg-[var(--accent)] font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
                 }`}
               >
                 <Home className="h-4 w-4 shrink-0" />
@@ -1714,7 +1714,7 @@ export function RetentionBreathing({
                   resetToIdle();
                   onContinueToMeditation();
                 }}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)]"
               >
                 <Play className="h-4 w-4 fill-current" />
                 {meditationOpenEnded

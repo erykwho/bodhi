@@ -1339,7 +1339,7 @@ export function MeditationTimer({
                           onClick={() => handleDurationChange(preset)}
                           className={`h-10 rounded-xl text-sm font-medium whitespace-nowrap tabular-nums transition-colors ${
                             isSelected
-                              ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border border-black/6 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                           }`}
                         >
@@ -1439,7 +1439,7 @@ export function MeditationTimer({
                 <button
                   type="button"
                   onClick={handleStart}
-                  className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99] dark:text-[#151917]"
+                  className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   {m.timer.beginSession}
@@ -1613,7 +1613,7 @@ export function MeditationTimer({
                       <button
                         type="button"
                         onClick={handleResume}
-                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                       >
                         <Play className="h-4 w-4 fill-current" />
                         {m.timer.resume}
@@ -1622,7 +1622,7 @@ export function MeditationTimer({
                       <button
                         type="button"
                         onClick={handlePause}
-                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                       >
                         <Pause className="h-4 w-4 fill-current" />
                         {m.timer.pause}
@@ -1678,7 +1678,7 @@ export function MeditationTimer({
                         type="button"
                         onClick={() => void handleSaveCompletedNote()}
                         disabled={isSavingNote || !noteInput.trim()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                       >
                         {isSavingNote ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -1704,7 +1704,7 @@ export function MeditationTimer({
                 <button
                   type="button"
                   onClick={resetToIdle}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                 >
                   <Home className="h-4 w-4 shrink-0" />
                   {m.timer.backToHome}

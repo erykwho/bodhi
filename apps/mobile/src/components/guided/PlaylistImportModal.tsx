@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import type { ImportExternalPlaylistResponse } from "@bodhi/core/api";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import {
@@ -186,7 +187,10 @@ export function PlaylistImportModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={styles.headerLeft}>
             <ListMusic size={18} color={colors.accent} />
@@ -196,6 +200,7 @@ export function PlaylistImportModal({
           </View>
           <Pressable
             onPress={onClose}
+            hitSlop={10}
             style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
           >
             <X size={18} color={colors.foreground} />
@@ -533,7 +538,7 @@ export function PlaylistImportModal({
             </View>
           ) : null}
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

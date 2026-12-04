@@ -35,9 +35,9 @@ function getIntensityClasses(
 
   switch (cell.intensity) {
     case 3:
-      return `${base} bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]${ring}`;
+      return `${base} bg-[var(--accent)] text-[var(--accent-foreground)]${ring}`;
     case 2:
-      return `${base} bg-[var(--accent)]/60 text-[#fcfaf6] dark:text-[#151917]${ring}`;
+      return `${base} bg-[var(--accent)]/60 text-[var(--accent-foreground)]${ring}`;
     case 1:
       return `${base} bg-[var(--accent)]/25 text-[var(--foreground)]${ring}`;
     default:

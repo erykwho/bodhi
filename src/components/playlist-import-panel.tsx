@@ -263,7 +263,7 @@ export function PlaylistImportPanel({
             type="button"
             onClick={() => void resolveUrl(urlInput)}
             disabled={isResolving || !urlInput.trim()}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isResolving ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -407,7 +407,7 @@ export function PlaylistImportPanel({
                       <span
                         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                           checked
-                            ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                             : "border-black/20 dark:border-white/25"
                         }`}
                       >
@@ -446,7 +446,7 @@ export function PlaylistImportPanel({
           <button
             type="submit"
             disabled={isImporting || selectedCount === 0}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isImporting ? (
               <>

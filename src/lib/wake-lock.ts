@@ -32,6 +32,9 @@ export function useWakeLock(enabled: boolean): { isActive: boolean } {
       if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
         return;
       }
+      if (sentinelRef.current && !sentinelRef.current.released) {
+        return;
+      }
 
       try {
         const sentinel = await navigator.wakeLock.request("screen");
@@ -42,8 +45,11 @@ export function useWakeLock(enabled: boolean): { isActive: boolean } {
         sentinelRef.current = sentinel;
         setIsActive(true);
         sentinel.addEventListener("release", () => {
-          if (!cancelled) {
-            setIsActive(false);
+          if (sentinelRef.current === sentinel) {
+            sentinelRef.current = null;
+            if (!cancelled) {
+              setIsActive(false);
+            }
           }
         });
       } catch {
@@ -61,7 +67,11 @@ export function useWakeLock(enabled: boolean): { isActive: boolean } {
     }
 
     const handleVisibilityChange = () => {
-      if (enabled && document.visibilityState === "visible") {
+      if (
+        enabled &&
+        document.visibilityState === "visible" &&
+        (!sentinelRef.current || sentinelRef.current.released)
+      ) {
         void requestLock();
       }
     };

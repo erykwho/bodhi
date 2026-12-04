@@ -792,7 +792,7 @@ export function PlaylistDetailView({
               <button
                 type="submit"
                 disabled={isSavingMeta || !nameDraft.trim()}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#fcfaf6] disabled:opacity-50 dark:text-[#151917]"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-50"
               >
                 {isSavingMeta ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -846,7 +846,7 @@ export function PlaylistDetailView({
             type="button"
             disabled={playableQueue.length === 0}
             onClick={() => onPlayQueue(playableQueue, 0)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-45 dark:text-[#151917]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-45"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             {m.guided.playlists.playFromStart}
@@ -970,7 +970,7 @@ export function PlaylistDetailView({
                         <span
                           className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                             selected
-                              ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border-black/20 dark:border-white/25"
                           }`}
                         >
@@ -994,7 +994,7 @@ export function PlaylistDetailView({
                 type="button"
                 disabled={isAddingTracks || selectedLibraryIds.size === 0}
                 onClick={() => void handleAddSelectedLibraryTracks()}
-                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
               >
                 {isAddingTracks ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -209,7 +209,7 @@ export function SoundPickerSheet({
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                             isSelected
-                              ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border-black/20 dark:border-white/25"
                           }`}
                         >
@@ -388,7 +388,7 @@ export function SoundPickerSheet({
                             onClick={() => onChangeIntervalMinutes?.(preset)}
                             className={`h-9 rounded-xl text-xs font-medium whitespace-nowrap tabular-nums transition-colors ${
                               isSelected
-                                ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                                ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                                 : "border border-black/6 bg-[var(--background)]/70 text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                             }`}
                           >
@@ -424,7 +424,7 @@ export function SoundPickerSheet({
                             <span
                               className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                                 isSelected
-                                  ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                                   : "border-black/20 dark:border-white/25"
                               }`}
                             >
@@ -508,7 +508,7 @@ export function SoundPickerSheet({
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                             isSelected
-                              ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border-black/20 dark:border-white/25"
                           }`}
                         >
@@ -530,7 +530,7 @@ export function SoundPickerSheet({
                           }
                           className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors ${
                             isPreviewing
-                              ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                           }`}
                         >

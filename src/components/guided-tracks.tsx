@@ -193,7 +193,43 @@ export function GuidedTracks({
     trackId: string;
     autoStart: boolean;
   } | null>(null);
-  const [closingBellEnabled, setClosingBellEnabled] = useState<boolean>(true);
+  const [closingBellEnabled, setClosingBellEnabledState] =
+    useState<boolean>(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const stored = window.localStorage.getItem("bodhi.guided.closing-bell.v1");
+      if (stored === "false" && !cancelled) {
+        queueMicrotask(() => {
+          if (!cancelled) setClosingBellEnabledState(false);
+        });
+      }
+    } catch {
+      // Ignore storage access failures in restricted WebViews
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const setClosingBellEnabled = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setClosingBellEnabledState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        try {
+          window.localStorage.setItem(
+            "bodhi.guided.closing-bell.v1",
+            String(resolved)
+          );
+        } catch {
+          // Ignore storage write failures
+        }
+        return resolved;
+      });
+    },
+    []
+  );
   const [selectedFilter, setSelectedFilter] = useState<TrackFilter>(null);
   const [playlistSheetTrack, setPlaylistSheetTrack] =
     useState<FavoriteTrackItem | null>(null);
@@ -1580,7 +1616,7 @@ export function GuidedTracks({
                         })
                       }
                       aria-label={`${m.guided.playlists.playPlaylist} ${playlist.name}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[#fcfaf6] dark:hover:text-[#151917]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] dark:hover:text-[#151917]"
                     >
                       <Play className="h-4 w-4 fill-current" />
                     </button>
@@ -1719,7 +1755,7 @@ export function GuidedTracks({
             <button
               type="button"
               onClick={onSwitchToTimer}
-              className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               <Timer className="h-4 w-4" />
               {m.guided.openTimer}
@@ -1750,7 +1786,7 @@ export function GuidedTracks({
             <form action={signInWithGoogle} className="mt-5">
               <button
                 type="submit"
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
               >
                 <LogIn className="h-4 w-4" />
                 {m.common.continueWithGoogle}
@@ -1861,7 +1897,7 @@ export function GuidedTracks({
                 setIsImportingPlaylist(false);
                 setErrorMessage(null);
               }}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               {isCreatingPlaylist ? (
                 <>
@@ -1926,7 +1962,7 @@ export function GuidedTracks({
             <button
               type="submit"
               disabled={isSavingPlaylist || !newPlaylistName.trim()}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
             >
               {isSavingPlaylist ? (
                 <>
@@ -2045,7 +2081,7 @@ export function GuidedTracks({
                         })
                       }
                       aria-label={`${m.guided.playlists.playPlaylist} ${playlist.name}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[#fcfaf6] dark:hover:text-[#151917]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] dark:hover:text-[#151917]"
                     >
                       <Play className="h-4 w-4 fill-current" />
                     </button>
@@ -2083,7 +2119,7 @@ export function GuidedTracks({
         <button
           type="button"
           onClick={() => (isAdding ? resetForm() : setIsAdding(true))}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
         >
           {isAdding ? (
             <>
@@ -2147,7 +2183,7 @@ export function GuidedTracks({
                 onClick={() =>
                   handleOpenImportWithUrl(detectedPlaylistUrl.canonicalUrl)
                 }
-                className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
               >
                 {m.guided.importDetectedPlaylist}
               </button>
@@ -2202,7 +2238,7 @@ export function GuidedTracks({
                     }
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       isSelected
-                        ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                         : "bg-[var(--surface-muted)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                     }`}
                   >
@@ -2230,7 +2266,7 @@ export function GuidedTracks({
           <button
             type="submit"
             disabled={isSaving || !urlInput.trim()}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isSaving ? (
               <>
@@ -2258,7 +2294,7 @@ export function GuidedTracks({
             onClick={() => setSelectedFilter(null)}
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
               effectiveFilter === null
-                ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                 : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
             }`}
           >
@@ -2276,7 +2312,7 @@ export function GuidedTracks({
               }
               className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 effectiveFilter?.type === "favorites"
-                  ? "bg-[var(--warm-amber)] text-[#fcfaf6] dark:text-[#151917]"
+                  ? "bg-[var(--warm-amber)] text-[var(--accent-foreground)]"
                   : "border border-[var(--warm-amber)]/30 bg-[var(--surface)] text-[var(--warm-amber)] hover:bg-[var(--warm-amber)]/10"
               }`}
             >
@@ -2297,7 +2333,7 @@ export function GuidedTracks({
                 }
                 className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                   isSelected
-                    ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                    ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                     : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
                 }`}
               >
@@ -2645,7 +2681,7 @@ export function GuidedTracks({
                               }
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                 isSelected
-                                  ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                                  ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                                   : "bg-[var(--surface-muted)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                               }`}
                             >
@@ -2677,7 +2713,7 @@ export function GuidedTracks({
                           type="button"
                           onClick={() => void handleSaveTrackEdit(track.id)}
                           disabled={isSavingEdit || !editTitleDraft.trim()}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-50 dark:text-[#151917]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-50"
                         >
                           {isSavingEdit ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
