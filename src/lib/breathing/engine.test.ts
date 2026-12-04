@@ -100,4 +100,22 @@ describe("breathing engine", () => {
       )
     ).toBe("Custom 4-2-6");
   });
+
+  it("matches default results when given precomputedSegments and falls back safely on empty segments", () => {
+    const rhythm = BREATHING_PRESETS["4-7-8"];
+    const segments = buildBreathingSegments(rhythm);
+
+    for (const elapsedMs of [0, 1500, 4000, 7500, 11_000, 15_250, 22_500]) {
+      expect(computeBreathingSnapshot(elapsedMs, rhythm, segments)).toEqual(
+        computeBreathingSnapshot(elapsedMs, rhythm)
+      );
+    }
+
+    expect(computeBreathingSnapshot(2000, rhythm, [])).toEqual(
+      computeBreathingSnapshot(2000, rhythm)
+    );
+    expect(
+      computeBreathingSnapshot(2000, rhythm, [{ phase: "inhale", durationMs: 0 }])
+    ).toEqual(computeBreathingSnapshot(2000, rhythm));
+  });
 });

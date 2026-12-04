@@ -82,6 +82,7 @@ import {
   getTimerPreferencesSnapshot,
   subscribeTimerPreferences,
   updateTimerPreferences,
+  updateTimerPreferencesDebounced,
 } from "@/lib/timer/preferences";
 import {
   writeLocalPresets,
@@ -193,12 +194,17 @@ export function MeditationTimer({
   );
   const [openElapsedMs, setOpenElapsedMs] = useState<number>(0);
 
+  const remainingMsRef = useRef<number>(durationMinutes * 60 * 1000);
   const endTimeRef = useRef<number | null>(null);
   const openSegmentStartRef = useRef<number | null>(null);
   const openAccumulatedMsRef = useRef<number>(0);
   const lastIntervalIndexRef = useRef<number>(0);
   const sessionStartedAtRef = useRef<string | null>(null);
   const audioRef = useRef<MeditationAudioEngine | null>(null);
+
+  useEffect(() => {
+    remainingMsRef.current = remainingMs;
+  }, [remainingMs]);
 
   // V3/V4/V9 History logging state
   const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
@@ -453,7 +459,7 @@ export function MeditationTimer({
 
   const handleVolumeChange = useCallback(
     (nextVolume: number) => {
-      updateTimerPreferences({ ambientVolume: nextVolume });
+      updateTimerPreferencesDebounced({ ambientVolume: nextVolume });
       setIsAmbientMuted(nextVolume === 0);
       if (previewingSoundId || phase === "running") {
         audioRef.current?.setAmbientVolume(nextVolume);
@@ -565,8 +571,9 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       endTimeRef.current = null;
+      remainingMsRef.current = currentRemaining;
       setRemainingMs(currentRemaining);
     }
 
@@ -574,7 +581,7 @@ export function MeditationTimer({
     setIsDimmed(false);
     setPhase("paused");
     audioRef.current?.stopAmbient(0.5);
-  }, [getLiveOpenElapsedMs, openEnded, phase, remainingMs]);
+  }, [getLiveOpenElapsedMs, openEnded, phase]);
 
   const handleResume = useCallback(() => {
     if (phase !== "paused") return;
@@ -589,7 +596,7 @@ export function MeditationTimer({
     if (pausedFromPhase === "running" && openEnded) {
       openSegmentStartRef.current = Date.now();
     } else {
-      endTimeRef.current = Date.now() + remainingMs;
+      endTimeRef.current = Date.now() + remainingMsRef.current;
     }
     setPhase(pausedFromPhase);
 
@@ -610,7 +617,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     selectedSound,
   ]);
 
@@ -631,6 +637,7 @@ export function MeditationTimer({
     setNoteInput("");
     setNoteSaved(false);
     setOpenElapsedMs(0);
+    remainingMsRef.current = totalSessionMs;
     setRemainingMs(totalSessionMs);
     setPhase("idle");
   }, [stopPreview, totalSessionMs]);
@@ -656,12 +663,13 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       elapsedSec = Math.floor(
         computeElapsedMs(totalSessionMs, currentRemaining) / 1000
       );
       if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS && isAuthenticated) {
         endTimeRef.current = null;
+        remainingMsRef.current = currentRemaining;
         setRemainingMs(currentRemaining);
       }
     }
@@ -711,7 +719,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     resetToIdle,
     totalSessionMs,
   ]);
@@ -725,12 +732,42 @@ export function MeditationTimer({
       ? Math.floor(computeElapsedMs(totalSessionMs, remainingMs) / 1000)
       : -1;
 
+  const mediaSessionHandlersRef = useRef({
+    onPlay: handleResume,
+    onPause: handlePause,
+    onStop: handleFinish,
+  });
+
+  useEffect(() => {
+    mediaSessionHandlersRef.current = {
+      onPlay: handleResume,
+      onPause: handlePause,
+      onStop: handleFinish,
+    };
+  }, [handleFinish, handlePause, handleResume]);
+
+  // Register Media Session handlers once per open session and clear ONLY when closing or unmounting
   useEffect(() => {
     if (isBreathingMode) return;
     if (!isTimerSessionOpen) {
       clearMediaSession();
       return;
     }
+
+    setMediaSessionActionHandlers({
+      onPlay: () => mediaSessionHandlersRef.current.onPlay(),
+      onPause: () => mediaSessionHandlersRef.current.onPause(),
+      onStop: () => mediaSessionHandlersRef.current.onStop(),
+    });
+
+    return () => {
+      clearMediaSession();
+    };
+  }, [isBreathingMode, isTimerSessionOpen]);
+
+  // Keep Media Session metadata synced without tearing down the session
+  useEffect(() => {
+    if (!isTimerSessionOpen) return;
 
     setMediaSessionMetadata({
       title: openEnded
@@ -742,29 +779,20 @@ export function MeditationTimer({
           : m.mediaSession.artist,
       album: "Bodhi",
     });
-    setMediaSessionPlaybackState(phase === "paused" ? "paused" : "playing");
-    setMediaSessionActionHandlers({
-      onPlay: handleResume,
-      onPause: handlePause,
-      onStop: handleFinish,
-    });
-
-    return () => {
-      clearMediaSession();
-    };
   }, [
     durationMinutes,
-    handleFinish,
-    handlePause,
-    handleResume,
-    isBreathingMode,
     isTimerSessionOpen,
     m.mediaSession,
     m.sounds.ambient,
     openEnded,
-    phase,
     selectedSound,
   ]);
+
+  // Keep Media Session playbackState synced without tearing down the session
+  useEffect(() => {
+    if (!isTimerSessionOpen) return;
+    setMediaSessionPlaybackState(phase === "paused" ? "paused" : "playing");
+  }, [isTimerSessionOpen, phase]);
 
   useEffect(() => {
     if (!isTimerSessionOpen) return;
@@ -906,12 +934,13 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       elapsedSec = Math.floor(
         computeElapsedMs(totalSessionMs, currentRemaining) / 1000
       );
       if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
         endTimeRef.current = null;
+        remainingMsRef.current = currentRemaining;
         setRemainingMs(currentRemaining);
       }
     }
@@ -933,7 +962,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     resetToIdle,
     totalSessionMs,
   ]);
@@ -1686,7 +1714,7 @@ export function MeditationTimer({
               updateTimerPreferences({ endBellStrikes: strikes })
             }
             onChangeBellVolume={(volume) =>
-              updateTimerPreferences({ bellVolume: volume })
+              updateTimerPreferencesDebounced({ bellVolume: volume })
             }
             onToggleIntervalEnabled={(enabled) =>
               updateTimerPreferences({ intervalEnabled: enabled })

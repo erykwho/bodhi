@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useSyncExternalStore,
 } from "react";
 import { getMessages, getNextLocale, resolveLocale } from "@/lib/i18n/locale";
@@ -88,10 +89,13 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   const m = getMessages(locale);
   const intlTag = LOCALE_META[locale].intlTag;
 
+  const value = useMemo<I18nContextValue>(
+    () => ({ locale, intlTag, m, setLocale, toggleLocale }),
+    [intlTag, locale, m, setLocale, toggleLocale]
+  );
+
   return (
-    <I18nContext.Provider
-      value={{ locale, intlTag, m, setLocale, toggleLocale }}
-    >
+    <I18nContext.Provider value={value}>
       {children}
     </I18nContext.Provider>
   );

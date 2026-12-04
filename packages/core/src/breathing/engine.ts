@@ -142,10 +142,20 @@ function easeInOutSine(t: number): number {
  */
 export function computeBreathingSnapshot(
   elapsedMs: number,
-  rhythm: BreathingRhythm
+  rhythm: BreathingRhythm,
+  precomputedSegments?: readonly BreathingPhaseSegment[]
 ): BreathingSnapshot {
-  const segments = buildBreathingSegments(rhythm);
-  const cycleMs = segments.reduce((sum, seg) => sum + seg.durationMs, 0);
+  const segments =
+    precomputedSegments && precomputedSegments.length > 0
+      ? precomputedSegments
+      : buildBreathingSegments(rhythm);
+  let cycleMs = 0;
+  for (let i = 0; i < segments.length; i++) {
+    cycleMs += segments[i].durationMs;
+  }
+  if (cycleMs <= 0) {
+    return computeBreathingSnapshot(elapsedMs, rhythm);
+  }
   const safeElapsed = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
 
   const completedCycles = Math.floor(safeElapsed / cycleMs);

@@ -27,7 +27,34 @@ export function loadTimerPreferences(): TimerPreferences {
   }
 }
 
+export const TIMER_PREFERENCES_SAVE_DEBOUNCE_MS = 150;
+
+let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPrefsToSave: TimerPreferences | null = null;
+let boundPagehideWindow: Window | null = null;
+
+function cancelPendingTimerPreferencesSave(): void {
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+    pendingSaveTimer = null;
+  }
+  pendingPrefsToSave = null;
+}
+
+function ensurePagehideFlushListener(): void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function" ||
+    boundPagehideWindow === window
+  ) {
+    return;
+  }
+  window.addEventListener("pagehide", flushPendingTimerPreferences);
+  boundPagehideWindow = window;
+}
+
 export function saveTimerPreferences(prefs: TimerPreferences): void {
+  cancelPendingTimerPreferencesSave();
   if (typeof window === "undefined") return;
 
   try {
@@ -38,6 +65,29 @@ export function saveTimerPreferences(prefs: TimerPreferences): void {
   } catch {
     // Ignore storage quota or private-browsing errors
   }
+}
+
+export function flushPendingTimerPreferences(): void {
+  const pending = pendingPrefsToSave;
+  cancelPendingTimerPreferencesSave();
+  if (pending) {
+    saveTimerPreferences(pending);
+  }
+}
+
+export function scheduleSaveTimerPreferences(
+  prefs: TimerPreferences,
+  delayMs: number = TIMER_PREFERENCES_SAVE_DEBOUNCE_MS
+): void {
+  if (typeof window === "undefined") return;
+  ensurePagehideFlushListener();
+  pendingPrefsToSave = prefs;
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+  }
+  pendingSaveTimer = setTimeout(() => {
+    flushPendingTimerPreferences();
+  }, delayMs);
 }
 
 let cachedClientSnapshot: TimerPreferences | null = null;
@@ -74,6 +124,7 @@ export function subscribeTimerPreferences(listener: () => void): () => void {
 
   const handleStorage = (event: StorageEvent) => {
     if (event.key === TIMER_PREFERENCES_STORAGE_KEY) {
+      cancelPendingTimerPreferencesSave();
       cachedClientSnapshot = loadTimerPreferences();
       notifyPreferenceListeners();
     }
@@ -93,6 +144,18 @@ export function updateTimerPreferences(
   const next = parseTimerPreferences({ ...current, ...patch });
   cachedClientSnapshot = next;
   saveTimerPreferences(next);
+  notifyPreferenceListeners();
+  return next;
+}
+
+export function updateTimerPreferencesDebounced(
+  patch: Partial<TimerPreferences>,
+  delayMs: number = TIMER_PREFERENCES_SAVE_DEBOUNCE_MS
+): TimerPreferences {
+  const current = getTimerPreferencesSnapshot();
+  const next = parseTimerPreferences({ ...current, ...patch });
+  cachedClientSnapshot = next;
+  scheduleSaveTimerPreferences(next, delayMs);
   notifyPreferenceListeners();
   return next;
 }

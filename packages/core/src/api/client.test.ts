@@ -188,4 +188,40 @@ describe("createBodhiApiClient", () => {
 
     await expect(client.listSessions()).rejects.toThrow("Request aborted");
   });
+
+  it("forwards caller AbortSignal standalone and combines cleanly with timeoutMs", async () => {
+    const callerController = new AbortController();
+    const fetchFn = vi.fn(
+      (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("Caller aborted"));
+          });
+        })
+    );
+
+    const standaloneClient = createBodhiApiClient({
+      baseUrl: "https://bodhi.app",
+      fetchFn,
+    });
+
+    const p1 = standaloneClient.listTracks({ signal: callerController.signal });
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://bodhi.app/api/tracks",
+      expect.objectContaining({ signal: callerController.signal })
+    );
+    callerController.abort();
+    await expect(p1).rejects.toThrow("Caller aborted");
+
+    const combinedController = new AbortController();
+    const timeoutClient = createBodhiApiClient({
+      baseUrl: "https://bodhi.app",
+      timeoutMs: 5000,
+      fetchFn,
+    });
+
+    const p2 = timeoutClient.bootstrap({ signal: combinedController.signal });
+    combinedController.abort();
+    await expect(p2).rejects.toThrow("Caller aborted");
+  });
 });

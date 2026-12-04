@@ -45,8 +45,7 @@ import type { SessionUserSummary } from "@/lib/auth";
 import { saveMeditationSession } from "@/lib/history/client";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {
-  cacheGuidedPlaylists,
-  cacheGuidedTrackList,
+  cacheGuidedSnapshot,
   OFFLINE_GUIDED_AUDIO_CACHE_NAME,
   OFFLINE_GUIDED_STORAGE_KEY,
 } from "@/lib/offline/audio-cache";
@@ -145,6 +144,7 @@ function BodhiShellContent({
   const mountedRef = useRef<boolean>(true);
   const activeUserIdRef = useRef<string | null>(userId);
   const isOnlineRef = useRef<boolean>(isOnline);
+  const historyHydratedForUserRef = useRef<string | null>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -285,16 +285,15 @@ function BodhiShellContent({
 
   // Hydrate locally queued pending sessions & offline history cache for the signed-in user
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      historyHydratedForUserRef.current = null;
+      return;
+    }
 
     let cancelled = false;
     const pending = readPendingSessions(userId);
     const baseSessions =
       initialSessions.length > 0 ? initialSessions : readCachedHistory(userId);
-
-    if (initialSessions.length > 0) {
-      writeCachedHistory(userId, initialSessions);
-    }
 
     if (
       pending.length > 0 ||
@@ -302,9 +301,12 @@ function BodhiShellContent({
     ) {
       queueMicrotask(() => {
         if (!cancelled) {
+          historyHydratedForUserRef.current = userId;
           setSessions(mergeSessionsWithPending(baseSessions, pending));
         }
       });
+    } else {
+      historyHydratedForUserRef.current = userId;
     }
 
     return () => {
@@ -335,20 +337,15 @@ function BodhiShellContent({
     };
   }, [initialPresets, isAuthenticated]);
 
-  // Cache authoritative guided tracks & playlists locally when online and not dragging
+  // Cache authoritative guided tracks & playlists locally in one atomic write when online and not dragging
   useEffect(() => {
     if (!isOnline || !isAuthenticated || isReordering) return;
-    cacheGuidedTrackList(tracks);
-  }, [isAuthenticated, isOnline, isReordering, tracks]);
+    cacheGuidedSnapshot(tracks, playlists);
+  }, [isAuthenticated, isOnline, isReordering, playlists, tracks]);
 
+  // Persist synced history to local cache whenever sessions change (after initial hydration)
   useEffect(() => {
-    if (!isOnline || !isAuthenticated || isReordering) return;
-    cacheGuidedPlaylists(playlists);
-  }, [isAuthenticated, isOnline, isReordering, playlists]);
-
-  // Persist synced history to local cache whenever sessions change
-  useEffect(() => {
-    if (!userId) return;
+    if (!userId || historyHydratedForUserRef.current !== userId) return;
     writeCachedHistory(userId, sessions);
   }, [sessions, userId]);
 

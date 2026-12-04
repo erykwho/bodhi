@@ -95,9 +95,14 @@ export function mergeSessionsWithPending(
     }
   }
 
-  return Array.from(byId.values()).sort(
-    (a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime()
-  );
+  const entries: Array<{ session: MeditationSessionItem; endedAtMs: number }> =
+    [];
+  for (const session of byId.values()) {
+    entries.push({ session, endedAtMs: Date.parse(session.endedAt) });
+  }
+
+  entries.sort((a, b) => b.endedAtMs - a.endedAtMs);
+  return entries.map((entry) => entry.session);
 }
 
 function isValidSessionMode(value: unknown): value is SessionModeType {

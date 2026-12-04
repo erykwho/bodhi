@@ -40,15 +40,77 @@ export function toLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+const MS_PER_DAY = 86_400_000;
+
 function addDays(date: Date, deltaDays: number): Date {
   const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   copy.setDate(copy.getDate() + deltaDays);
   return copy;
 }
 
-function parseDateKey(key: string): Date {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d);
+/**
+ * Converts a local calendar date into a DST-safe integer day number so
+ * consecutive local calendar days always differ by exactly 1.
+ */
+function toLocalDayNumber(date: Date): number {
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / MS_PER_DAY
+  );
+}
+
+function collectUniqueDayNumbers(
+  sessions: ReadonlyArray<Pick<MeditationSessionItem, "endedAt">>
+): Set<number> {
+  const uniqueDays = new Set<number>();
+  for (const session of sessions) {
+    const parsed = new Date(session.endedAt);
+    if (!Number.isNaN(parsed.getTime())) {
+      uniqueDays.add(toLocalDayNumber(parsed));
+    }
+  }
+  return uniqueDays;
+}
+
+function computeCurrentStreakFromDays(
+  uniqueDays: ReadonlySet<number>,
+  todayDayNumber: number
+): number {
+  if (uniqueDays.size === 0) return 0;
+
+  let cursor: number;
+  if (uniqueDays.has(todayDayNumber)) {
+    cursor = todayDayNumber;
+  } else if (uniqueDays.has(todayDayNumber - 1)) {
+    cursor = todayDayNumber - 1;
+  } else {
+    return 0;
+  }
+
+  let streak = 0;
+  while (uniqueDays.has(cursor)) {
+    streak += 1;
+    cursor -= 1;
+  }
+  return streak;
+}
+
+function computeLongestStreakFromDays(
+  uniqueDays: ReadonlySet<number>
+): number {
+  if (uniqueDays.size === 0) return 0;
+
+  let longest = 0;
+  for (const day of uniqueDays) {
+    if (uniqueDays.has(day - 1)) continue;
+    let length = 1;
+    let nextDay = day + 1;
+    while (uniqueDays.has(nextDay)) {
+      length += 1;
+      nextDay += 1;
+    }
+    if (length > longest) longest = length;
+  }
+  return longest;
 }
 
 /**
@@ -163,38 +225,10 @@ export function computeCurrentStreak(
   now: Date = new Date()
 ): number {
   if (sessions.length === 0) return 0;
-
-  const uniqueDays = new Set<string>();
-  for (const session of sessions) {
-    const parsed = new Date(session.endedAt);
-    if (!Number.isNaN(parsed.getTime())) {
-      uniqueDays.add(toLocalDateKey(parsed));
-    }
-  }
-
-  if (uniqueDays.size === 0) return 0;
-
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayKey = toLocalDateKey(today);
-  const yesterday = addDays(today, -1);
-  const yesterdayKey = toLocalDateKey(yesterday);
-
-  let cursor: Date | null = null;
-  if (uniqueDays.has(todayKey)) {
-    cursor = today;
-  } else if (uniqueDays.has(yesterdayKey)) {
-    cursor = yesterday;
-  } else {
-    return 0;
-  }
-
-  let streak = 0;
-  while (cursor && uniqueDays.has(toLocalDateKey(cursor))) {
-    streak += 1;
-    cursor = addDays(cursor, -1);
-  }
-
-  return streak;
+  return computeCurrentStreakFromDays(
+    collectUniqueDayNumbers(sessions),
+    toLocalDayNumber(now)
+  );
 }
 
 /**
@@ -204,37 +238,11 @@ export function computeLongestStreak(
   sessions: ReadonlyArray<Pick<MeditationSessionItem, "endedAt">>
 ): number {
   if (sessions.length === 0) return 0;
-
-  const uniqueKeys = Array.from(
-    new Set(
-      sessions
-        .map((s) => new Date(s.endedAt))
-        .filter((d) => !Number.isNaN(d.getTime()))
-        .map((d) => toLocalDateKey(d))
-    )
-  ).sort();
-
-  if (uniqueKeys.length === 0) return 0;
-
-  let longest = 1;
-  let current = 1;
-
-  for (let i = 1; i < uniqueKeys.length; i++) {
-    const prev = parseDateKey(uniqueKeys[i - 1]);
-    const expectedNext = toLocalDateKey(addDays(prev, 1));
-    if (uniqueKeys[i] === expectedNext) {
-      current += 1;
-      if (current > longest) longest = current;
-    } else {
-      current = 1;
-    }
-  }
-
-  return longest;
+  return computeLongestStreakFromDays(collectUniqueDayNumbers(sessions));
 }
 
 /**
- * Computes aggregate meditation statistics for the History overview.
+ * Computes aggregate meditation statistics for the History overview in a single pass.
  */
 export function computeHistoryStats(
   sessions: ReadonlyArray<
@@ -242,16 +250,25 @@ export function computeHistoryStats(
   >,
   now: Date = new Date()
 ): HistoryStats {
-  const totalSeconds = sessions.reduce(
-    (sum, session) => sum + Math.max(0, Math.round(session.actualDurationSec)),
-    0
-  );
+  let totalSeconds = 0;
+  const uniqueDays = new Set<number>();
+
+  for (const session of sessions) {
+    totalSeconds += Math.max(0, Math.round(session.actualDurationSec));
+    const parsed = new Date(session.endedAt);
+    if (!Number.isNaN(parsed.getTime())) {
+      uniqueDays.add(toLocalDayNumber(parsed));
+    }
+  }
 
   return {
     totalSessions: sessions.length,
     totalSeconds,
-    currentStreakDays: computeCurrentStreak(sessions, now),
-    longestStreakDays: computeLongestStreak(sessions),
+    currentStreakDays: computeCurrentStreakFromDays(
+      uniqueDays,
+      toLocalDayNumber(now)
+    ),
+    longestStreakDays: computeLongestStreakFromDays(uniqueDays),
   };
 }
 

@@ -120,6 +120,9 @@ function writeSnapshot(next: OfflineGuidedSnapshot): void {
   if (typeof window === "undefined") return;
   try {
     const raw = JSON.stringify(next);
+    if (raw === cachedRaw) {
+      return;
+    }
     window.localStorage.setItem(OFFLINE_GUIDED_STORAGE_KEY, raw);
     cachedRaw = raw;
     cachedSnapshot = next;
@@ -199,6 +202,22 @@ export function setGuidedAutoAdvancePreference(enabled: boolean): void {
   } catch {
     // Ignore storage quota / private mode failures
   }
+}
+
+/**
+ * Atomically caches both guided tracks and playlists metadata in a single
+ * snapshot serialization/write, preserving existing savedAudio metadata.
+ */
+export function cacheGuidedSnapshot(
+  tracks: FavoriteTrackItem[],
+  playlists: TrackPlaylistItem[]
+): void {
+  const current = readSnapshot();
+  writeSnapshot({
+    tracks,
+    playlists,
+    savedAudio: current.savedAudio,
+  });
 }
 
 /**

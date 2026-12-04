@@ -46,6 +46,7 @@ import {
   getBreathingPreferencesSnapshot,
   subscribeBreathingPreferences,
   updateBreathingPreferences,
+  updateBreathingPreferencesDebounced,
 } from "@/lib/breathing/preferences";
 import {
   clampRetentionRounds,
@@ -544,7 +545,7 @@ export function RetentionBreathing({
 
   const handleAmbientVolumeChange = useCallback(
     (nextVolume: number) => {
-      updateBreathingPreferences({ ambientVolume: nextVolume });
+      updateBreathingPreferencesDebounced({ ambientVolume: nextVolume });
       setIsAmbientMuted(nextVolume === 0);
       if (previewingAmbientId || sessionPhase === "running") {
         audioRef.current?.setAmbientVolume(nextVolume);
