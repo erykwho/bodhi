@@ -280,12 +280,29 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
       ) {
         return;
       }
+      this.evictUnusedAmbientBuffers();
       try {
         void this.ctx.suspend();
       } catch {
         // Safe no-op if runtime does not support suspend
       }
     }, IDLE_SUSPEND_GRACE_MS);
+  }
+
+  /**
+   * Releases large decoded PCM ambient buffers that are not actively playing
+   * so switching soundscapes or ending a session frees native audio memory.
+   */
+  private evictUnusedAmbientBuffers(keepSoundId?: AmbientSoundId): void {
+    const keepKey = keepSoundId ? `ambient:${keepSoundId}` : null;
+    for (const key of this.decodedBuffers.keys()) {
+      if (key.startsWith("ambient:") && key !== keepKey) {
+        this.decodedBuffers.delete(key);
+      }
+    }
+    if (!keepSoundId) {
+      this.noiseBuffers.clear();
+    }
   }
 
   public updateLockScreen(info: LockScreenSessionInfo): void {
@@ -617,6 +634,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
     this.configureNativeAudioSession();
     const ctx = this.ensureContext();
     this.teardownAmbientImmediate();
+    this.evictUnusedAmbientBuffers(soundId);
 
     const token = ++this.ambientPlayToken;
     this.activeSoundId = soundId;

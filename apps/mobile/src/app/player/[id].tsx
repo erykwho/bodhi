@@ -28,6 +28,7 @@ import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { MIN_SAVEABLE_EARLY_STOP_SECONDS } from "@bodhi/core/history/stats";
+import type { MeditationSessionItem } from "@bodhi/core/history/types";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import { formatElapsedDisplay } from "@bodhi/core/timer/engine";
 import {
@@ -37,12 +38,17 @@ import {
 import {
   buildSoundCloudEmbedUrl,
   isAudioStreamProvider,
-  TRACK_PROVIDER_LABELS,
 } from "@bodhi/core/tracks/providers";
 import { EarlyFinishCard } from "../../components/common/EarlyFinishCard";
+import { SessionCompleteCard } from "../../components/common/SessionCompleteCard";
 import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { ZenDimOverlay } from "../../components/common/ZenDimOverlay";
 import { bodhiApi, getValidAccessToken } from "../../platform/api";
+import {
+  buildSoundCloudBridgeHtml,
+  buildYouTubeBridgeHtml,
+  parseEmbedBridgeMessage,
+} from "../../platform/embed-bridge";
 import { nativeAudioEngine } from "../../platform/audio/native-engine";
 import {
   triggerSelectionHaptic,
@@ -108,6 +114,7 @@ export default function GuidedSessionPlayerScreen() {
   );
   const [completedState, setCompletedState] = useState<{
     durationSec: number;
+    session: MeditationSessionItem | null;
   } | null>(null);
 
   const track = useMemo(() => {
@@ -129,6 +136,9 @@ export default function GuidedSessionPlayerScreen() {
   const [zenDim, setZenDim] = useState(false);
   const [showEarlyFinish, setShowEarlyFinish] = useState(false);
   const [embedError, setEmbedError] = useState(false);
+  const [embedElapsedSec, setEmbedElapsedSec] = useState(0);
+  const [embedDurationSec, setEmbedDurationSec] = useState(0);
+  const [seekBarWidth, setSeekBarWidth] = useState(0);
 
   const startedAtRef = useRef<string>(new Date().toISOString());
   const companionStartEpochRef = useRef<number>(Date.now());
@@ -239,6 +249,8 @@ export default function GuidedSessionPlayerScreen() {
       setCompanionPaused(false);
       setCompanionElapsedMs(0);
       setEmbedError(false);
+      setEmbedElapsedSec(0);
+      setEmbedDurationSec(0);
       setShowEarlyFinish(false);
       setQueueIndex(nextIdx);
     },
@@ -268,13 +280,20 @@ export default function GuidedSessionPlayerScreen() {
         player.pause();
       }
 
-      await saveSession({
+      const plannedSec = isNativeAudio
+        ? playerStatus.duration > 0
+          ? Math.round(playerStatus.duration)
+          : null
+        : embedDurationSec > 0
+          ? Math.round(embedDurationSec)
+          : null;
+
+      const saved = await saveSession({
         mode: "TRACK",
         trackId: track.id,
         trackTitle: track.title,
         trackProvider: track.provider,
-        plannedDurationSec:
-          playerStatus.duration > 0 ? Math.round(playerStatus.duration) : null,
+        plannedDurationSec: plannedSec,
         actualDurationSec: Math.max(1, actualSec),
         completed,
         note,
@@ -294,17 +313,21 @@ export default function GuidedSessionPlayerScreen() {
         timerPrefs.bellVolume
       );
 
-      if (exitAfter || !activePlaylist) {
+      if (exitAfter) {
         router.back();
         return;
       }
 
-      setCompletedState({ durationSec: Math.max(1, actualSec) });
+      setCompletedState({
+        durationSec: Math.max(1, actualSec),
+        session: saved,
+      });
     },
     [
       activePlaylist,
       autoAdvance,
       companionActive,
+      embedDurationSec,
       hasNext,
       isNativeAudio,
       player,
@@ -382,7 +405,9 @@ export default function GuidedSessionPlayerScreen() {
 
   const currentSec = companionActive
     ? Math.floor(companionElapsedMs / 1000)
-    : Math.floor(playerStatus.currentTime || 0);
+    : isNativeAudio
+      ? Math.floor(playerStatus.currentTime || 0)
+      : Math.floor(embedElapsedSec);
 
   const handleRequestFinish = useCallback(() => {
     if (zenDim) {
@@ -436,9 +461,9 @@ export default function GuidedSessionPlayerScreen() {
         style={[styles.safe, { backgroundColor: colors.background }]}
       >
         <View style={styles.missingBox}>
-          <Text style={{ color: colors.foreground }}>Track not found.</Text>
+          <Text style={{ color: colors.foreground }}>{m.guided.noTracksTitle}</Text>
           <Pressable onPress={() => router.back()} style={styles.backLink}>
-            <Text style={{ color: colors.accent }}>Go Back</Text>
+            <Text style={{ color: colors.accent }}>{m.timer.backToHome}</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -450,6 +475,13 @@ export default function GuidedSessionPlayerScreen() {
       ? `https://www.youtube.com/embed/${encodeURIComponent(track.externalId)}?playsinline=1&rel=0`
       : track.provider === "SOUNDCLOUD"
         ? buildSoundCloudEmbedUrl(track.url)
+        : null;
+
+  const embedHtml =
+    track.provider === "YOUTUBE"
+      ? buildYouTubeBridgeHtml(track.externalId, Boolean(playlistId))
+      : track.provider === "SOUNDCLOUD" && embedUrl
+        ? buildSoundCloudBridgeHtml(embedUrl)
         : null;
 
   const progressRatio =
@@ -483,7 +515,7 @@ export default function GuidedSessionPlayerScreen() {
             {track.title}
           </Text>
           <Text style={[styles.providerLabel, { color: colors.foregroundMuted }]}>
-            {TRACK_PROVIDER_LABELS[track.provider]}
+            {m.guided.providers[track.provider]}
           </Text>
         </View>
 
@@ -597,9 +629,9 @@ export default function GuidedSessionPlayerScreen() {
               <Check size={28} color={colors.accent} />
             </View>
             <Text style={[styles.completeTitle, { color: colors.foreground }]}>
-              {hasNext
-                ? m.guided.player.sessionComplete
-                : m.guided.player.playlistComplete}
+              {activePlaylist && !hasNext
+                ? m.guided.player.playlistComplete
+                : m.guided.player.sessionComplete}
             </Text>
             <Text
               style={[styles.completeSub, { color: colors.foregroundMuted }]}
@@ -670,22 +702,11 @@ export default function GuidedSessionPlayerScreen() {
                 </View>
               </Pressable>
 
-              <Pressable
-                onPress={() => router.back()}
-                style={[
-                  styles.secondaryBtn,
-                  { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.secondaryBtnText,
-                    { color: colors.foregroundMuted },
-                  ]}
-                >
-                  {m.guided.player.backToPlaylist}
-                </Text>
-              </Pressable>
+              <SessionCompleteCard
+                key={completedState.session?.id ?? "track-complete"}
+                session={completedState.session}
+                onDone={() => router.back()}
+              />
             </View>
           </View>
         ) : isNativeAudio ? (
@@ -699,7 +720,19 @@ export default function GuidedSessionPlayerScreen() {
               </Text>
             ) : null}
 
-            <View
+            <Pressable
+              onLayout={(ev) => setSeekBarWidth(ev.nativeEvent.layout.width)}
+              onPress={(ev) => {
+                if (!seekBarWidth || playerStatus.duration <= 0) return;
+                const ratio = Math.max(
+                  0,
+                  Math.min(1, ev.nativeEvent.locationX / seekBarWidth)
+                );
+                triggerSelectionHaptic();
+                player.seekTo(ratio * playerStatus.duration);
+              }}
+              hitSlop={12}
+              accessibilityRole="adjustable"
               style={[
                 styles.progressTrack,
                 { backgroundColor: colors.surfaceMuted },
@@ -714,7 +747,7 @@ export default function GuidedSessionPlayerScreen() {
                   },
                 ]}
               />
-            </View>
+            </Pressable>
 
             <Pressable
               onPress={() => {
@@ -744,7 +777,7 @@ export default function GuidedSessionPlayerScreen() {
               style={[styles.companionBadge, { color: colors.warmAmber }]}
             >
               {m.guided.player.externalListening(
-                TRACK_PROVIDER_LABELS[track.provider]
+                m.guided.providers[track.provider]
               )}
             </Text>
             <Text style={[styles.bigClock, { color: colors.foreground }]}>
@@ -814,13 +847,40 @@ export default function GuidedSessionPlayerScreen() {
           </View>
         ) : (
           <View style={styles.embedBox}>
-            {embedUrl && !embedError ? (
+            {embedHtml && !embedError ? (
               <View style={styles.webviewContainer}>
                 <WebView
                   key={track.id}
-                  source={{ uri: embedUrl }}
+                  source={{
+                    html: embedHtml,
+                    baseUrl:
+                      track.provider === "YOUTUBE"
+                        ? "https://www.youtube.com"
+                        : "https://w.soundcloud.com",
+                  }}
+                  originWhitelist={["*"]}
                   allowsInlineMediaPlayback
                   mediaPlaybackRequiresUserAction={false}
+                  onMessage={(event) => {
+                    const msg = parseEmbedBridgeMessage(event.nativeEvent.data);
+                    if (!msg) return;
+                    if (msg.type === "ready" && msg.duration) {
+                      setEmbedDurationSec(msg.duration);
+                    } else if (msg.type === "progress") {
+                      setEmbedElapsedSec(msg.currentTime);
+                      if (msg.duration) setEmbedDurationSec(msg.duration);
+                    } else if (msg.type === "ended") {
+                      const dur = Math.max(
+                        1,
+                        Math.round(
+                          msg.duration || embedDurationSec || embedElapsedSec
+                        )
+                      );
+                      void finishTrackSession(true, dur, false);
+                    } else if (msg.type === "error") {
+                      setEmbedError(true);
+                    }
+                  }}
                   onError={() => setEmbedError(true)}
                   style={styles.webview}
                 />
@@ -861,7 +921,7 @@ export default function GuidedSessionPlayerScreen() {
                 ]}
               >
                 {m.guided.player.openExternalAndTrack(
-                  TRACK_PROVIDER_LABELS[track.provider]
+                  m.guided.providers[track.provider]
                 )}
               </Text>
             </Pressable>
