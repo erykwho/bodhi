@@ -326,6 +326,10 @@ export const ptBrMessages: Messages = {
     noTracksBody:
       'Toque em "Adicionar" para salvar uma meditação guiada do YouTube, SoundCloud, Google Drive ou link .mp3/.m4a.',
     noTagMatchBody: "Escolha outro filtro ou toque em Todos para ver tudo.",
+    searchPlaceholder: "Buscar faixas",
+    clearSearchAria: "Limpar busca",
+    noSearchMatchTitle: "Nenhuma faixa encontrada",
+    noSearchMatchBody: "Tente outra palavra ou limpe a busca.",
     holdAndDrag: "Segure e arraste para reordenar",
     editTrackTitlePlaceholder: "Título da faixa",
     saveOfflineAria: (title: string) => `Salvar ${title} para ouvir offline`,
@@ -517,6 +521,11 @@ export const ptBrMessages: Messages = {
     authNotConfigured:
       "Configure as variáveis do Google OAuth e Neon Postgres para habilitar o histórico de meditação.",
     periodFilterAria: "Período do histórico",
+    modeFilterAria: "Filtrar por prática",
+    modeAll: "Todas",
+    modeTimer: "Timer",
+    modeGuided: "Guiadas",
+    modeBreathing: "Respiração",
     log: "Registrar",
     exportAria: "Exportar histórico",
     exportCount: (count: number) =>

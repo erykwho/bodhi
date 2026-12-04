@@ -27,6 +27,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Search,
   Star,
   Tag,
   Timer,
@@ -98,6 +99,10 @@ import {
   reorderItems,
   sortTracksWithFavoritesFirst,
 } from "@/lib/tracks/reorder";
+import {
+  TRACK_SEARCH_MIN_TRACKS,
+  filterTracksBySearch,
+} from "@/lib/tracks/search";
 import type {
   FavoriteTrackItem,
   ResolvedTrackMetadata,
@@ -231,6 +236,7 @@ export function GuidedTracks({
     []
   );
   const [selectedFilter, setSelectedFilter] = useState<TrackFilter>(null);
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [playlistSheetTrack, setPlaylistSheetTrack] =
     useState<FavoriteTrackItem | null>(null);
 
@@ -545,16 +551,22 @@ export function GuidedTracks({
     return Array.from(seen.values());
   }, [tracks]);
 
+  const showSearch = tracks.length >= TRACK_SEARCH_MIN_TRACKS;
+  const effectiveSearch = showSearch ? searchQuery.trim() : "";
+  const isSearchActive = effectiveSearch.length > 0;
+
   const displayedTracks = useMemo(() => {
-    if (!effectiveFilter) return tracks;
-    if (effectiveFilter.type === "favorites") {
-      return tracks.filter((track) => track.isFavorite);
+    let filtered = tracks;
+    if (effectiveFilter?.type === "favorites") {
+      filtered = tracks.filter((track) => track.isFavorite);
+    } else if (effectiveFilter?.type === "tag") {
+      const target = effectiveFilter.tag.toLowerCase();
+      filtered = tracks.filter((track) =>
+        (track.tags ?? []).some((tag) => tag.toLowerCase() === target)
+      );
     }
-    const target = effectiveFilter.tag.toLowerCase();
-    return tracks.filter((track) =>
-      (track.tags ?? []).some((tag) => tag.toLowerCase() === target)
-    );
-  }, [effectiveFilter, tracks]);
+    return filterTracksBySearch(filtered, effectiveSearch);
+  }, [effectiveFilter, effectiveSearch, tracks]);
 
   const displayedFavorites = useMemo(
     () => displayedTracks.filter((track) => track.isFavorite),
@@ -573,6 +585,7 @@ export function GuidedTracks({
 
   const canDragAnyGroup =
     effectiveFilter === null &&
+    !isSearchActive &&
     editingTrackId === null &&
     (favoriteCount >= 2 || otherCount >= 2);
 
@@ -2286,6 +2299,33 @@ export function GuidedTracks({
         </p>
       )}
 
+      {/* Library search (shown once the library is large enough to need it) */}
+      {showSearch && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--foreground-muted)]" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={m.guided.searchPlaceholder}
+            aria-label={m.guided.searchPlaceholder}
+            enterKeyHint="search"
+            autoComplete="off"
+            className="h-9 w-full rounded-full border border-black/8 bg-[var(--surface)] pr-9 pl-8 text-base text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] sm:text-xs dark:border-white/10 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label={m.guided.clearSearchAria}
+              className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Single-row Filter Bar (Favorites chip + Tags) */}
       {(hasFavorites || availableTags.length > 0) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -2352,12 +2392,16 @@ export function GuidedTracks({
           <p className="mt-3 text-sm font-medium text-[var(--foreground)]">
             {tracks.length === 0
               ? m.guided.noTracksTitle
-              : m.guided.noTagMatchTitle}
+              : isSearchActive
+                ? m.guided.noSearchMatchTitle
+                : m.guided.noTagMatchTitle}
           </p>
           <p className="mt-1 max-w-xs text-xs text-[var(--foreground-muted)]">
             {tracks.length === 0
               ? m.guided.noTracksBody
-              : m.guided.noTagMatchBody}
+              : isSearchActive
+                ? m.guided.noSearchMatchBody
+                : m.guided.noTagMatchBody}
           </p>
         </div>
       ) : (
@@ -2377,6 +2421,7 @@ export function GuidedTracks({
               const groupSize = track.isFavorite ? favoriteCount : otherCount;
               const canDrag =
                 effectiveFilter === null &&
+                !isSearchActive &&
                 editingTrackId === null &&
                 groupSize >= 2;
 

@@ -4,6 +4,8 @@ import {
   computeCurrentStreak,
   computeHistoryStats,
   computeLongestStreak,
+  countDistinctSessionModes,
+  filterSessionsByMode,
   filterSessionsByPeriod,
   formatSessionDuration,
   formatTotalTime,
@@ -179,6 +181,32 @@ describe("meditation history stats", () => {
       expect(formatSessionDuration(630)).toBe("10m 30s");
       expect(formatSessionDuration(3600)).toBe("1 h");
       expect(formatSessionDuration(3900)).toBe("1 h 5m");
+    });
+  });
+
+  describe("filterSessionsByMode", () => {
+    const sessions = [
+      { id: "a", mode: "TIMER" as const },
+      { id: "b", mode: "TRACK" as const },
+      { id: "c", mode: "BREATHING" as const },
+      { id: "d", mode: "TIMER" as const },
+    ];
+
+    it("returns all sessions for 'all' and filters by mode otherwise", () => {
+      expect(filterSessionsByMode(sessions, "all")).toHaveLength(4);
+      expect(filterSessionsByMode(sessions, "TIMER").map((s) => s.id)).toEqual([
+        "a",
+        "d",
+      ]);
+      expect(filterSessionsByMode(sessions, "BREATHING").map((s) => s.id)).toEqual([
+        "c",
+      ]);
+    });
+
+    it("counts distinct modes", () => {
+      expect(countDistinctSessionModes([])).toBe(0);
+      expect(countDistinctSessionModes(sessions.slice(0, 1))).toBe(1);
+      expect(countDistinctSessionModes(sessions)).toBe(3);
     });
   });
 });

@@ -326,6 +326,10 @@ export const enMessages = {
     noTracksBody:
       'Tap "Add track" to save a YouTube, SoundCloud, Google Drive, or direct audio (.mp3/.m4a) guided meditation.',
     noTagMatchBody: "Choose another filter or tap All to see all tracks.",
+    searchPlaceholder: "Search tracks",
+    clearSearchAria: "Clear search",
+    noSearchMatchTitle: "No tracks found",
+    noSearchMatchBody: "Try another word or clear the search.",
     holdAndDrag: "Hold and drag to reorder",
     editTrackTitlePlaceholder: "Track title",
     saveOfflineAria: (title: string) => `Save ${title} for offline playback`,
@@ -518,6 +522,11 @@ export const enMessages = {
     authNotConfigured:
       "Configure Google OAuth and Neon Postgres environment variables to enable meditation history.",
     periodFilterAria: "History time range",
+    modeFilterAria: "Filter by practice",
+    modeAll: "All",
+    modeTimer: "Timer",
+    modeGuided: "Guided",
+    modeBreathing: "Breathe",
     log: "Log",
     exportAria: "Export history",
     exportCount: (count: number) =>

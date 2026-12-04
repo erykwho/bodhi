@@ -138,6 +138,42 @@ export function filterSessionsByPeriod<T extends Pick<MeditationSessionItem, "en
   });
 }
 
+/** History list mode filter (`All | Timer | Guided | Breathe`). */
+export type HistoryModeFilter = "all" | "TIMER" | "TRACK" | "BREATHING";
+
+export const HISTORY_MODE_FILTERS: readonly HistoryModeFilter[] = [
+  "all",
+  "TIMER",
+  "TRACK",
+  "BREATHING",
+] as const;
+
+/**
+ * Filters sessions by practice mode. `"all"` returns a shallow copy.
+ */
+export function filterSessionsByMode<T extends Pick<MeditationSessionItem, "mode">>(
+  sessions: ReadonlyArray<T>,
+  mode: HistoryModeFilter
+): T[] {
+  if (mode === "all") return [...sessions];
+  return sessions.filter((session) => session.mode === mode);
+}
+
+/**
+ * Returns how many distinct practice modes appear in `sessions`, so UIs can
+ * hide the mode filter when it would not narrow anything.
+ */
+export function countDistinctSessionModes(
+  sessions: ReadonlyArray<Pick<MeditationSessionItem, "mode">>
+): number {
+  const modes = new Set<string>();
+  for (const session of sessions) {
+    modes.add(session.mode);
+    if (modes.size >= 3) break;
+  }
+  return modes.size;
+}
+
 /**
  * Builds a monthly calendar heatmap grid (Sunday-first) for the given local year & month.
  */

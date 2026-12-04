@@ -30,10 +30,14 @@ import {
 } from "@/lib/history/export";
 import {
   computeHistoryStats,
+  countDistinctSessionModes,
+  filterSessionsByMode,
   filterSessionsByPeriod,
   formatSessionDuration,
+  HISTORY_MODE_FILTERS,
   formatTotalTime,
   toLocalDateKey,
+  type HistoryModeFilter,
   type HistoryPeriod,
 } from "@/lib/history/stats";
 import type { MeditationSessionItem } from "@/lib/history/types";
@@ -79,6 +83,7 @@ export function MeditationHistory({
 }: MeditationHistoryProps) {
   const { intlTag, m } = useI18n();
   const [period, setPeriod] = useState<HistoryPeriod>("all");
+  const [modeFilter, setModeFilter] = useState<HistoryModeFilter>("all");
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(HISTORY_PAGE_SIZE);
 
@@ -124,7 +129,7 @@ export function MeditationHistory({
     [period, sessions]
   );
 
-  const displayedSessions = useMemo(() => {
+  const rangeSessions = useMemo(() => {
     if (selectedDateKey) {
       return sessions.filter((s) => {
         const parsed = new Date(s.endedAt);
@@ -136,6 +141,19 @@ export function MeditationHistory({
     }
     return periodSessions;
   }, [periodSessions, selectedDateKey, sessions]);
+
+  const showModeFilter = useMemo(
+    () => countDistinctSessionModes(sessions) > 1,
+    [sessions]
+  );
+  const effectiveModeFilter: HistoryModeFilter = showModeFilter
+    ? modeFilter
+    : "all";
+
+  const displayedSessions = useMemo(
+    () => filterSessionsByMode(rangeSessions, effectiveModeFilter),
+    [effectiveModeFilter, rangeSessions]
+  );
 
   const displayedTotalSeconds = useMemo(
     () =>
@@ -530,6 +548,46 @@ export function MeditationHistory({
             {m.history.saveSession}
           </button>
         </form>
+      )}
+
+      {/* Practice Mode Filter (All | Timer | Guided | Breathe) */}
+      {showModeFilter && (
+        <div
+          role="tablist"
+          aria-label={m.history.modeFilterAria}
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {HISTORY_MODE_FILTERS.map((modeId) => {
+            const isActive = effectiveModeFilter === modeId;
+            const label =
+              modeId === "all"
+                ? m.history.modeAll
+                : modeId === "TIMER"
+                  ? m.history.modeTimer
+                  : modeId === "TRACK"
+                    ? m.history.modeGuided
+                    : m.history.modeBreathing;
+            return (
+              <button
+                key={modeId}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setModeFilter(modeId);
+                  setVisibleCount(HISTORY_PAGE_SIZE);
+                }}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isActive
+                    ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                    : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       )}
 
       {/* Compact 3-Column KPI Strip */}

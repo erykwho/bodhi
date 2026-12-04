@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { MAX_TRACK_LIST_RESULTS, TRACK_LIST_SELECT } from "@/lib/api-selects";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { requireUserMock, prismaMock, resolveTrackMetadataMock } = vi.hoisted(
@@ -139,6 +140,8 @@ describe("API /api/tracks/**", () => {
           { position: "asc" },
           { createdAt: "desc" },
         ],
+        take: MAX_TRACK_LIST_RESULTS,
+        select: TRACK_LIST_SELECT,
       });
 
       const data = (await res.json()) as {

@@ -25,7 +25,7 @@ export interface PrismaTrackRow {
 
 export const PLAYLIST_INCLUDE_ITEMS = {
   items: {
-    select: { trackId: true as const },
+    select: { trackId: true as const, position: true as const },
     orderBy: [{ position: "asc" as const }, { addedAt: "asc" as const }],
   },
 } satisfies Prisma.TrackPlaylistInclude;

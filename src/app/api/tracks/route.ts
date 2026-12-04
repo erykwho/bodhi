@@ -2,6 +2,7 @@ import { z } from "zod";
 import { privateJson, readJsonBody } from "@/lib/api-helpers";
 import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { MAX_TRACK_LIST_RESULTS, TRACK_LIST_SELECT } from "@/lib/api-selects";
 import { resolveTrackMetadata } from "@/lib/tracks/oembed";
 import { normalizeTrackTags, parseTrackUrl } from "@/lib/tracks/providers";
 
@@ -23,6 +24,8 @@ export async function GET() {
         { position: "asc" },
         { createdAt: "desc" },
       ],
+      take: MAX_TRACK_LIST_RESULTS,
+      select: TRACK_LIST_SELECT,
     });
 
     return privateJson({

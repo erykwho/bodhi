@@ -326,6 +326,10 @@ export const esMessages: Messages = {
     noTracksBody:
       'Toca en "Añadir" para guardar una meditación guiada de YouTube, SoundCloud, Google Drive o enlace .mp3/.m4a.',
     noTagMatchBody: "Elige otro filtro o toca Todos para ver todas las pistas.",
+    searchPlaceholder: "Buscar pistas",
+    clearSearchAria: "Borrar búsqueda",
+    noSearchMatchTitle: "No se encontraron pistas",
+    noSearchMatchBody: "Prueba otra palabra o borra la búsqueda.",
     holdAndDrag: "Mantén pulsado y arrastra para reordenar",
     editTrackTitlePlaceholder: "Título de la pista",
     saveOfflineAria: (title: string) => `Guardar ${title} para escuchar sin conexión`,
@@ -518,6 +522,11 @@ export const esMessages: Messages = {
     authNotConfigured:
       "Configura las variables de Google OAuth y Neon Postgres para habilitar el historial de meditación.",
     periodFilterAria: "Período del historial",
+    modeFilterAria: "Filtrar por práctica",
+    modeAll: "Todas",
+    modeTimer: "Timer",
+    modeGuided: "Guiadas",
+    modeBreathing: "Respiración",
     log: "Registrar",
     exportAria: "Exportar historial",
     exportCount: (count: number) =>

@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Search,
   Trash2,
   WifiOff,
   X,
@@ -48,6 +49,10 @@ import {
   hasOrderChanged,
   reorderItems,
 } from "@/lib/tracks/reorder";
+import {
+  TRACK_SEARCH_MIN_TRACKS,
+  filterTracksBySearch,
+} from "@/lib/tracks/search";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 import { cn } from "@/lib/utils";
 
@@ -108,6 +113,7 @@ export function PlaylistDetailView({
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   const [isAddingLibrary, setIsAddingLibrary] = useState<boolean>(false);
+  const [librarySearch, setLibrarySearch] = useState<string>("");
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<Set<string>>(
     new Set()
   );
@@ -187,6 +193,14 @@ export function PlaylistDetailView({
     const existingSet = new Set(playlist.trackIds);
     return allTracks.filter((track) => !existingSet.has(track.id));
   }, [allTracks, playlist.trackIds]);
+
+  const searchedLibraryTracks = useMemo(
+    () =>
+      availableLibraryTracks.length >= TRACK_SEARCH_MIN_TRACKS
+        ? filterTracksBySearch(availableLibraryTracks, librarySearch)
+        : availableLibraryTracks,
+    [availableLibraryTracks, librarySearch]
+  );
 
   const orderedIdsRef = useRef<string[]>(
     playlistTracks.map((track) => track.id)
@@ -946,8 +960,28 @@ export function PlaylistDetailView({
             </p>
           ) : (
             <>
+              {availableLibraryTracks.length >= TRACK_SEARCH_MIN_TRACKS && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--foreground-muted)]" />
+                  <input
+                    type="search"
+                    value={librarySearch}
+                    onChange={(event) => setLibrarySearch(event.target.value)}
+                    placeholder={m.guided.searchPlaceholder}
+                    aria-label={m.guided.searchPlaceholder}
+                    enterKeyHint="search"
+                    autoComplete="off"
+                    className="h-9 w-full rounded-full border border-black/8 bg-[var(--background)] pr-3 pl-8 text-base text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] sm:text-xs dark:border-white/10"
+                  />
+                </div>
+              )}
               <ul className="flex max-h-52 flex-col gap-1 overflow-y-auto">
-                {availableLibraryTracks.map((track) => {
+                {searchedLibraryTracks.length === 0 && (
+                  <li className="py-2 text-xs text-[var(--foreground-muted)]">
+                    {m.guided.noSearchMatchTitle}
+                  </li>
+                )}
+                {searchedLibraryTracks.map((track) => {
                   const selected = selectedLibraryIds.has(track.id);
                   return (
                     <li key={track.id}>
