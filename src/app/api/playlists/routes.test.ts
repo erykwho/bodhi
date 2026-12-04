@@ -14,6 +14,7 @@ const { requireUserMock, prismaMock, resolveExternalPlaylistMock } = vi.hoisted(
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
+        deleteMany: vi.fn(),
       },
       playlistTrack: {
         createMany: vi.fn(),
@@ -24,14 +25,17 @@ const { requireUserMock, prismaMock, resolveExternalPlaylistMock } = vi.hoisted(
         findMany: vi.fn(),
         aggregate: vi.fn(),
         upsert: vi.fn(),
+        createMany: vi.fn(),
       },
       $transaction: vi.fn(),
+      $executeRaw: vi.fn(),
     },
   })
 );
 
 vi.mock("@/lib/auth", () => ({
   requireUser: requireUserMock,
+  requireUserId: requireUserMock,
   authErrorResponse: (err: unknown) => {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -199,6 +203,9 @@ describe("API /api/playlists/**", () => {
       prismaMock.trackPlaylist.count.mockResolvedValueOnce(
         MAX_PLAYLISTS_PER_USER
       );
+      prismaMock.trackPlaylist.aggregate.mockResolvedValueOnce({
+        _max: { position: 49 },
+      });
       const capRes = await POST(
         jsonRequest("http://localhost/api/playlists", "POST", { name: "Extra" })
       );
@@ -225,6 +232,7 @@ describe("API /api/playlists/**", () => {
         })
       );
       expect(okRes.status).toBe(201);
+      expect(okRes.headers.get("Cache-Control")).toBe("private, no-store");
       expect(prismaMock.trackPlaylist.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -239,6 +247,8 @@ describe("API /api/playlists/**", () => {
   describe("IDOR protection on /api/playlists/[id]/**", () => {
     it("returns 404 when patching, deleting, modifying tracks, or reordering another user's playlist", async () => {
       prismaMock.trackPlaylist.findFirst.mockResolvedValue(null);
+      prismaMock.trackPlaylist.deleteMany.mockResolvedValue({ count: 0 });
+      prismaMock.favoriteTrack.findMany.mockResolvedValue([]);
 
       expect(
         (
@@ -361,13 +371,27 @@ describe("API /api/playlists/**", () => {
       expect(res.status).toBe(400);
     });
 
-    it("imports tracks into a new playlist and upserts tracks into user library", async () => {
+    it("imports tracks into a new playlist using batch createMany + findMany preserving order", async () => {
       prismaMock.trackPlaylist.count.mockResolvedValueOnce(0);
       prismaMock.favoriteTrack.aggregate.mockResolvedValueOnce({
         _max: { position: 0 },
       });
-      prismaMock.favoriteTrack.upsert.mockImplementation((args) => args);
-      prismaMock.$transaction.mockResolvedValueOnce([
+      prismaMock.favoriteTrack.createMany.mockResolvedValueOnce({ count: 2 });
+      // Return tracks in reverse order from DB to verify JS order restoration
+      prismaMock.favoriteTrack.findMany.mockResolvedValueOnce([
+        {
+          id: "t-upserted-2",
+          userId: USER_A.id,
+          provider: "YOUTUBE",
+          url: "https://www.youtube.com/watch?v=9bZkp7q19f0",
+          externalId: "9bZkp7q19f0",
+          title: "Day 2",
+          author: "Guide",
+          thumbnailUrl: "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg",
+          tags: [],
+          isFavorite: false,
+          createdAt: NOW,
+        },
         {
           id: "t-upserted-1",
           userId: USER_A.id,
@@ -391,7 +415,7 @@ describe("API /api/playlists/**", () => {
         description: "Morning series",
         createdAt: NOW,
         updatedAt: NOW,
-        items: [{ trackId: "t-upserted-1" }],
+        items: [{ trackId: "t-upserted-1" }, { trackId: "t-upserted-2" }],
       });
 
       const res = await IMPORT_POST(
@@ -405,24 +429,48 @@ describe("API /api/playlists/**", () => {
               title: "Day 1",
               author: "Guide",
             },
+            {
+              url: "https://youtu.be/9bZkp7q19f0",
+              title: "Day 2",
+              author: "Guide",
+            },
           ],
         })
       );
 
       expect(res.status).toBe(201);
+      expect(prismaMock.favoriteTrack.createMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.trackPlaylist.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            items: {
+              create: [
+                { trackId: "t-upserted-1", position: 0 },
+                { trackId: "t-upserted-2", position: 1 },
+              ],
+            },
+          }),
+        })
+      );
       const data = (await res.json()) as {
         playlist: { id: string; trackIds: string[] };
         tracks: Array<{ id: string }>;
         addedCount: number;
       };
       expect(data.playlist.id).toBe("pl-imported");
-      expect(data.playlist.trackIds).toEqual(["t-upserted-1"]);
-      expect(data.tracks).toHaveLength(1);
-      expect(data.addedCount).toBe(1);
+      expect(data.playlist.trackIds).toEqual(["t-upserted-1", "t-upserted-2"]);
+      expect(data.tracks.map((t) => t.id)).toEqual([
+        "t-upserted-1",
+        "t-upserted-2",
+      ]);
+      expect(data.addedCount).toBe(2);
     });
 
     it("returns 404 when importing into another user's existing playlist", async () => {
       prismaMock.trackPlaylist.findFirst.mockResolvedValueOnce(null);
+      prismaMock.favoriteTrack.aggregate.mockResolvedValueOnce({
+        _max: { position: 0 },
+      });
 
       const res = await IMPORT_POST(
         jsonRequest("http://localhost/api/playlists/import", "POST", {
@@ -437,7 +485,7 @@ describe("API /api/playlists/**", () => {
         })
       );
       expect(res.status).toBe(404);
-      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.favoriteTrack.createMany).not.toHaveBeenCalled();
     });
   });
 });

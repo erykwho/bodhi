@@ -31,6 +31,9 @@ export async function DELETE() {
       response.cookies.set(cookieName, "", {
         maxAge: 0,
         path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure: cookieName.startsWith("__Secure-"),
       });
     }
 

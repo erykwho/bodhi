@@ -1,14 +1,20 @@
 import { useRouter } from "expo-router";
 import React, { useCallback, useRef } from "react";
-import { Animated, StyleSheet, useWindowDimensions } from "react-native";
+import { StyleSheet, useWindowDimensions } from "react-native";
 import {
   GestureDetector,
   usePanGesture,
 } from "react-native-gesture-handler";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import {
   type AppTab,
   computeSwipeVisualOffset,
   getAdjacentAppTab,
+  isWithinOsEdgeZone,
   shouldCommitHorizontalSwipe,
 } from "@bodhi/core/navigation";
 import { triggerSelectionHaptic } from "../../platform/haptics";
@@ -43,7 +49,8 @@ export function SwipeableTabView({
 }: SwipeableTabViewProps) {
   const router = useRouter();
   const { width: screenWidth } = useWindowDimensions();
-  const translateX = useRef(new Animated.Value(0)).current;
+  const translateX = useSharedValue(0);
+  const blockedByEdgeRef = useRef(false);
 
   const prevTab =
     !onSwipeRightOverride && tab ? getAdjacentAppTab(tab, "prev") : null;
@@ -56,12 +63,11 @@ export function SwipeableTabView({
   const canSwipeLeft = Boolean(!disableSwipeLeft && (onSwipeLeftOverride || nextTab));
 
   const springReset = useCallback(() => {
-    Animated.spring(translateX, {
-      toValue: 0,
-      useNativeDriver: true,
-      bounciness: 0,
-      speed: 24,
-    }).start();
+    translateX.value = withSpring(0, {
+      damping: 22,
+      stiffness: 260,
+      mass: 0.8,
+    });
   }, [translateX]);
 
   const handleCommitRight = useCallback(() => {
@@ -92,18 +98,25 @@ export function SwipeableTabView({
     runOnJS: true,
     activeOffsetX: [-16, 16],
     failOffsetY: [-14, 14],
+    onBegin: (event) => {
+      blockedByEdgeRef.current = isWithinOsEdgeZone(
+        event.absoluteX,
+        screenWidth
+      );
+    },
     onUpdate: (event) => {
+      if (blockedByEdgeRef.current) return;
       const offset = computeSwipeVisualOffset(
         event.translationX,
         canSwipeRight,
         canSwipeLeft,
         screenWidth
       );
-      translateX.setValue(offset);
+      translateX.value = offset;
     },
     onDeactivate: (event) => {
       springReset();
-      if (event.canceled) return;
+      if (event.canceled || blockedByEdgeRef.current) return;
 
       const absVel = Math.abs(event.velocityX);
       const durationMs =
@@ -123,13 +136,18 @@ export function SwipeableTabView({
       }
     },
     onFinalize: () => {
+      blockedByEdgeRef.current = false;
       springReset();
     },
   });
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
   return (
     <GestureDetector gesture={panGesture}>
-      <Animated.View style={[styles.container, { transform: [{ translateX }] }]}>
+      <Animated.View style={[styles.container, animatedStyle]}>
         {children}
       </Animated.View>
     </GestureDetector>

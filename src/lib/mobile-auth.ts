@@ -177,6 +177,8 @@ export async function issueMobileSessionTokens(
   const tokenHash = hashRefreshToken(refreshToken);
   const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
 
+  const pruneBefore = new Date(Date.now() - REFRESH_TOKEN_TTL_MS);
+
   const [accessToken] = await Promise.all([
     signMobileAccessToken({ id: user.id, email: user.email }),
     prisma.mobileRefreshToken.create({
@@ -187,6 +189,11 @@ export async function issueMobileSessionTokens(
         expiresAt,
       },
     }),
+    prisma.mobileRefreshToken
+      .deleteMany({
+        where: { userId: user.id, expiresAt: { lt: pruneBefore } },
+      })
+      .catch(() => undefined),
   ]);
 
   return {
@@ -284,8 +291,17 @@ export async function revokeMobileRefreshToken(
 ): Promise<void> {
   if (!rawRefreshToken) return;
   const tokenHash = hashRefreshToken(rawRefreshToken);
+  const now = new Date();
+  const pruneBefore = new Date(now.getTime() - REFRESH_TOKEN_TTL_MS);
+
   await prisma.mobileRefreshToken.updateMany({
     where: { tokenHash, revokedAt: null },
-    data: { revokedAt: new Date() },
+    data: { revokedAt: now },
   });
+
+  await prisma.mobileRefreshToken
+    .deleteMany({
+      where: { expiresAt: { lt: pruneBefore } },
+    })
+    .catch(() => undefined);
 }

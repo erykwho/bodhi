@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
@@ -25,6 +27,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Search,
   Star,
   Tag,
   Timer,
@@ -48,15 +51,19 @@ import {
   useOverlayHistory,
 } from "@/components/navigation-provider";
 import { PlaylistDetailView } from "@/components/playlist-detail-view";
-import {
-  PlaylistImportPanel,
-  type ImportedPlaylistPayloadResult,
-} from "@/components/playlist-import-panel";
+import dynamic from "next/dynamic";
+import type { ImportedPlaylistPayloadResult } from "@/components/playlist-import-panel";
+
+const PlaylistImportPanel = dynamic(
+  () =>
+    import("@/components/playlist-import-panel").then(
+      (mod) => mod.PlaylistImportPanel
+    ),
+  { ssr: false }
+);
 import type { SessionUserSummary } from "@/lib/auth";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {
-  cacheGuidedPlaylists,
-  cacheGuidedTrackList,
   formatBytesLabel,
   getGuidedAutoAdvanceServerSnapshot,
   getGuidedAutoAdvanceSnapshot,
@@ -73,6 +80,7 @@ import {
   MAX_PLAYLIST_NAME_LENGTH,
   filterOfflinePlayablePlaylistTracks,
   getPlaylistCoverThumbnail,
+  indexTracksById,
   parsePlaylistUrl,
   removeTrackFromPlaylists,
   resolvePlaylistTracks,
@@ -91,6 +99,10 @@ import {
   reorderItems,
   sortTracksWithFavoritesFirst,
 } from "@/lib/tracks/reorder";
+import {
+  TRACK_SEARCH_MIN_TRACKS,
+  filterTracksBySearch,
+} from "@/lib/tracks/search";
 import type {
   FavoriteTrackItem,
   ResolvedTrackMetadata,
@@ -133,8 +145,10 @@ interface DragSession {
 interface GuidedTracksProps {
   user: SessionUserSummary | null;
   authConfigured: boolean;
-  initialTracks: FavoriteTrackItem[];
-  initialPlaylists?: TrackPlaylistItem[];
+  tracks: FavoriteTrackItem[];
+  playlists: TrackPlaylistItem[];
+  onTracksChange: Dispatch<SetStateAction<FavoriteTrackItem[]>>;
+  onPlaylistsChange: Dispatch<SetStateAction<TrackPlaylistItem[]>>;
   isOnline?: boolean;
   onSwitchToTimer?: () => void;
   onSessionActiveChange: (active: boolean) => void;
@@ -146,8 +160,10 @@ interface GuidedTracksProps {
 export function GuidedTracks({
   user,
   authConfigured,
-  initialTracks,
-  initialPlaylists = [],
+  tracks,
+  playlists,
+  onTracksChange: setTracks,
+  onPlaylistsChange: setPlaylists,
   isOnline = true,
   onSwitchToTimer,
   onSessionActiveChange,
@@ -177,18 +193,50 @@ export function GuidedTracks({
   const activeTrackId: string | null =
     route.tab === "guided" ? route.trackId : null;
 
-  const [tracks, setTracks] = useState<FavoriteTrackItem[]>(() =>
-    sortTracksWithFavoritesFirst(initialTracks)
-  );
-  const [playlists, setPlaylists] =
-    useState<TrackPlaylistItem[]>(initialPlaylists);
   // Track explicit queue autoStart only for Next/Prev clicks; Forward & reload always open ready/paused
   const [playbackAutoStart, setPlaybackAutoStart] = useState<{
     trackId: string;
     autoStart: boolean;
   } | null>(null);
-  const [closingBellEnabled, setClosingBellEnabled] = useState<boolean>(true);
+  const [closingBellEnabled, setClosingBellEnabledState] =
+    useState<boolean>(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const stored = window.localStorage.getItem("bodhi.guided.closing-bell.v1");
+      if (stored === "false" && !cancelled) {
+        queueMicrotask(() => {
+          if (!cancelled) setClosingBellEnabledState(false);
+        });
+      }
+    } catch {
+      // Ignore storage access failures in restricted WebViews
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const setClosingBellEnabled = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setClosingBellEnabledState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        try {
+          window.localStorage.setItem(
+            "bodhi.guided.closing-bell.v1",
+            String(resolved)
+          );
+        } catch {
+          // Ignore storage write failures
+        }
+        return resolved;
+      });
+    },
+    []
+  );
   const [selectedFilter, setSelectedFilter] = useState<TrackFilter>(null);
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [playlistSheetTrack, setPlaylistSheetTrack] =
     useState<FavoriteTrackItem | null>(null);
 
@@ -214,6 +262,12 @@ export function GuidedTracks({
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<
+    string | null
+  >(null);
+  const [confirmRemoveOfflineId, setConfirmRemoveOfflineId] = useState<
+    string | null
+  >(null);
   const [togglingFavoriteIds, setTogglingFavoriteIds] = useState<string[]>([]);
   const [downloadingTrackId, setDownloadingTrackId] = useState<string | null>(
     null
@@ -229,7 +283,6 @@ export function GuidedTracks({
 
   // Drag-to-reorder state
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
 
   const tracksRef = useRef<FavoriteTrackItem[]>(tracks);
   const togglingFavoriteRef = useRef<Set<string>>(new Set());
@@ -254,17 +307,6 @@ export function GuidedTracks({
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
-
-  // Cache track & playlist metadata locally when signed in & online so saved audio stays browsable offline
-  useEffect(() => {
-    if (!isOnline || !isAuthenticated) return;
-    cacheGuidedTrackList(tracks);
-  }, [isAuthenticated, isOnline, tracks]);
-
-  useEffect(() => {
-    if (!isOnline || !isAuthenticated) return;
-    cacheGuidedPlaylists(playlists);
-  }, [isAuthenticated, isOnline, playlists]);
 
   useEffect(() => {
     onReorderingChange?.(draggingId !== null);
@@ -477,8 +519,9 @@ export function GuidedTracks({
     [navigate]
   );
 
-  const detectedProvider = parseTrackUrl(urlInput)?.provider ?? null;
-  const detectedPlaylistUrl = parsePlaylistUrl(urlInput);
+  const trackById = useMemo(() => indexTracksById(tracks), [tracks]);
+  const detectedProvider = isAdding ? (parseTrackUrl(urlInput)?.provider ?? null) : null;
+  const detectedPlaylistUrl = isAdding ? parsePlaylistUrl(urlInput) : null;
 
   const favoriteCount = useMemo(
     () => tracks.filter((track) => track.isFavorite).length,
@@ -508,16 +551,22 @@ export function GuidedTracks({
     return Array.from(seen.values());
   }, [tracks]);
 
+  const showSearch = tracks.length >= TRACK_SEARCH_MIN_TRACKS;
+  const effectiveSearch = showSearch ? searchQuery.trim() : "";
+  const isSearchActive = effectiveSearch.length > 0;
+
   const displayedTracks = useMemo(() => {
-    if (!effectiveFilter) return tracks;
-    if (effectiveFilter.type === "favorites") {
-      return tracks.filter((track) => track.isFavorite);
+    let filtered = tracks;
+    if (effectiveFilter?.type === "favorites") {
+      filtered = tracks.filter((track) => track.isFavorite);
+    } else if (effectiveFilter?.type === "tag") {
+      const target = effectiveFilter.tag.toLowerCase();
+      filtered = tracks.filter((track) =>
+        (track.tags ?? []).some((tag) => tag.toLowerCase() === target)
+      );
     }
-    const target = effectiveFilter.tag.toLowerCase();
-    return tracks.filter((track) =>
-      (track.tags ?? []).some((tag) => tag.toLowerCase() === target)
-    );
-  }, [effectiveFilter, tracks]);
+    return filterTracksBySearch(filtered, effectiveSearch);
+  }, [effectiveFilter, effectiveSearch, tracks]);
 
   const displayedFavorites = useMemo(
     () => displayedTracks.filter((track) => track.isFavorite),
@@ -536,6 +585,7 @@ export function GuidedTracks({
 
   const canDragAnyGroup =
     effectiveFilter === null &&
+    !isSearchActive &&
     editingTrackId === null &&
     (favoriteCount >= 2 || otherCount >= 2);
 
@@ -549,54 +599,103 @@ export function GuidedTracks({
     setIsAdding(false);
   }, []);
 
-  const handleResolveMetadata = useCallback(async (rawUrl: string) => {
-    const parsed = parseTrackUrl(rawUrl);
-    if (!parsed) {
-      setResolvedMeta(null);
-      return;
-    }
+  const resolveAbortRef = useRef<AbortController | null>(null);
+  const resolveDebounceRef = useRef<number | null>(null);
+  const lastResolvedCanonicalUrlRef = useRef<string | null>(null);
 
-    setIsResolving(true);
-    setErrorMessage(null);
-    try {
-      const response = await fetch("/api/tracks/resolve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: rawUrl }),
-      });
+  useEffect(() => {
+    return () => {
+      if (resolveDebounceRef.current !== null) {
+        window.clearTimeout(resolveDebounceRef.current);
+      }
+      resolveAbortRef.current?.abort();
+    };
+  }, []);
 
-      const data = (await response.json()) as {
-        metadata?: ResolvedTrackMetadata;
-        error?: string;
-      };
-
-      if (!response.ok || !data.metadata) {
-        setErrorMessage(data.error ?? m.guided.errFetchMetadata);
+  const handleResolveMetadata = useCallback(
+    async (rawUrl: string) => {
+      const parsed = parseTrackUrl(rawUrl);
+      if (!parsed) {
+        setResolvedMeta(null);
+        lastResolvedCanonicalUrlRef.current = null;
         return;
       }
 
-      setResolvedMeta(data.metadata);
-      setTitleInput((prev) => (prev.trim() ? prev : data.metadata!.title));
-    } catch {
-      setErrorMessage(m.guided.errFetchMetadata);
-    } finally {
-      setIsResolving(false);
-    }
-  }, [m.guided.errFetchMetadata]);
+      if (lastResolvedCanonicalUrlRef.current === parsed.canonicalUrl) {
+        return;
+      }
+
+      resolveAbortRef.current?.abort();
+      const controller = new AbortController();
+      resolveAbortRef.current = controller;
+      lastResolvedCanonicalUrlRef.current = parsed.canonicalUrl;
+
+      setIsResolving(true);
+      setErrorMessage(null);
+      try {
+        const response = await fetch("/api/tracks/resolve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: rawUrl }),
+          signal: controller.signal,
+        });
+
+        const data = (await response.json()) as {
+          metadata?: ResolvedTrackMetadata;
+          error?: string;
+        };
+
+        if (controller.signal.aborted) return;
+
+        if (!response.ok || !data.metadata) {
+          lastResolvedCanonicalUrlRef.current = null;
+          setErrorMessage(data.error ?? m.guided.errFetchMetadata);
+          return;
+        }
+
+        setResolvedMeta(data.metadata);
+        setTitleInput((prev) => (prev.trim() ? prev : data.metadata!.title));
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        lastResolvedCanonicalUrlRef.current = null;
+        setErrorMessage(m.guided.errFetchMetadata);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsResolving(false);
+        }
+      }
+    },
+    [m.guided.errFetchMetadata]
+  );
 
   const handleUrlChange = useCallback(
     (nextValue: string) => {
       setUrlInput(nextValue);
       setErrorMessage(null);
+      if (resolveDebounceRef.current !== null) {
+        window.clearTimeout(resolveDebounceRef.current);
+        resolveDebounceRef.current = null;
+      }
       if (!nextValue.trim()) {
+        resolveAbortRef.current?.abort();
+        lastResolvedCanonicalUrlRef.current = null;
         setResolvedMeta(null);
         setTitleInput("");
         return;
       }
-      // Auto-resolve when a valid YouTube or SoundCloud link is pasted
-      if (parseTrackUrl(nextValue)) {
-        void handleResolveMetadata(nextValue);
+      // Auto-resolve with 350ms debounce when a valid link is pasted/typed
+      const parsed = parseTrackUrl(nextValue);
+      if (parsed) {
+        if (lastResolvedCanonicalUrlRef.current === parsed.canonicalUrl) {
+          return;
+        }
+        resolveDebounceRef.current = window.setTimeout(() => {
+          resolveDebounceRef.current = null;
+          void handleResolveMetadata(nextValue);
+        }, 350);
       } else {
+        resolveAbortRef.current?.abort();
+        lastResolvedCanonicalUrlRef.current = null;
         setResolvedMeta(null);
       }
     },
@@ -664,6 +763,7 @@ export function GuidedTracks({
       m.guided.errSaveTrack,
       resetForm,
       resolvedMeta,
+      setTracks,
       tagsInput,
       titleInput,
       urlInput,
@@ -739,6 +839,7 @@ export function GuidedTracks({
       editTitleDraft,
       m.guided.errEmptyTitle,
       m.guided.errUpdateTrack,
+      setTracks,
     ]
   );
 
@@ -794,7 +895,7 @@ export function GuidedTracks({
         setTogglingFavoriteIds((prev) => prev.filter((id) => id !== track.id));
       }
     },
-    [m.guided.errFavoriteTrack]
+    [m.guided.errFavoriteTrack, setTracks]
   );
 
   const handleDeleteTrack = useCallback(
@@ -814,6 +915,7 @@ export function GuidedTracks({
 
         setTracks((prev) => prev.filter((item) => item.id !== id));
         setPlaylists((prev) => removeTrackFromPlaylists(prev, id));
+        setConfirmDeleteTrackId((prev) => (prev === id ? null : prev));
         void removeTrackAudioOffline(id);
       } catch {
         setErrorMessage(m.guided.errDeleteTrack);
@@ -821,7 +923,7 @@ export function GuidedTracks({
         setDeletingId(null);
       }
     },
-    [m.guided.errDeleteTrack]
+    [m.guided.errDeleteTrack, setPlaylists, setTracks]
   );
 
   const handleCreatePlaylist = useCallback(
@@ -873,20 +975,27 @@ export function GuidedTracks({
       newPlaylistDescription,
       newPlaylistName,
       openPlaylistDetail,
+      setPlaylists,
     ]
   );
 
-  const handlePlaylistUpdated = useCallback((updated: TrackPlaylistItem) => {
-    setPlaylists((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item))
-    );
-  }, []);
+  const handlePlaylistUpdated = useCallback(
+    (updated: TrackPlaylistItem) => {
+      setPlaylists((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    },
+    [setPlaylists]
+  );
 
-  const handlePlaylistCreated = useCallback((created: TrackPlaylistItem) => {
-    setPlaylists((prev) =>
-      prev.some((item) => item.id === created.id) ? prev : [...prev, created]
-    );
-  }, []);
+  const handlePlaylistCreated = useCallback(
+    (created: TrackPlaylistItem) => {
+      setPlaylists((prev) =>
+        prev.some((item) => item.id === created.id) ? prev : [...prev, created]
+      );
+    },
+    [setPlaylists]
+  );
 
   const handlePlaylistDeleted = useCallback(
     (playlistId: string) => {
@@ -903,7 +1012,7 @@ export function GuidedTracks({
         );
       }
     },
-    [navigate, openPlaylistId]
+    [navigate, openPlaylistId, setPlaylists]
   );
 
   const handleImportResult = useCallback(
@@ -939,7 +1048,7 @@ export function GuidedTracks({
         )
       );
     },
-    [m.guided.playlists, openPlaylistDetail]
+    [m.guided.playlists, openPlaylistDetail, setPlaylists, setTracks]
   );
 
   const handleOpenImportWithUrl = useCallback(
@@ -1000,26 +1109,56 @@ export function GuidedTracks({
         setErrorMessage(m.guided.errReorderTracks);
       }
     },
-    [m.guided.errReorderTracks]
+    [m.guided.errReorderTracks, setTracks]
   );
 
-  const activateDrag = useCallback((session: DragSession) => {
-    if (session.active) return;
-    session.active = true;
-    session.anchorY = session.currentY;
-    dragOffsetYRef.current = 0;
-    setDraggingId(session.trackId);
-    setDragOffsetY(0);
-    setErrorMessage(null);
+  const cachedRectsRef = useRef<{
+    scrollY: number;
+    rects: Array<{ top: number; height: number }>;
+  } | null>(null);
 
-    if (
-      session.pointerType === "touch" &&
-      typeof navigator !== "undefined" &&
-      "vibrate" in navigator
-    ) {
-      navigator.vibrate(15);
-    }
-  }, []);
+  const measureItemRects = useCallback(
+    (list: FavoriteTrackItem[], draggedId: string, currentOffset: number) => {
+      const rects = list.map((item) => {
+        const el = itemElementsRef.current.get(item.id);
+        if (!el) return { top: 0, height: 0 };
+        const rect = el.getBoundingClientRect();
+        const isDragged = item.id === draggedId;
+        return {
+          top: isDragged ? rect.top - currentOffset : rect.top,
+          height: rect.height,
+        };
+      });
+      cachedRectsRef.current = { scrollY: window.scrollY, rects };
+      return rects;
+    },
+    []
+  );
+
+  const activateDrag = useCallback(
+    (session: DragSession) => {
+      if (session.active) return;
+      session.active = true;
+      session.anchorY = session.currentY;
+      dragOffsetYRef.current = 0;
+      measureItemRects(tracksRef.current, session.trackId, 0);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "translate3d(0, 0px, 0) scale(1.02)";
+      }
+      setDraggingId(session.trackId);
+      setErrorMessage(null);
+
+      if (
+        session.pointerType === "touch" &&
+        typeof navigator !== "undefined" &&
+        "vibrate" in navigator
+      ) {
+        navigator.vibrate(15);
+      }
+    },
+    [measureItemRects]
+  );
 
   const endDrag = useCallback(
     (commit: boolean) => {
@@ -1030,12 +1169,17 @@ export function GuidedTracks({
         window.clearTimeout(session.longPressTimer);
       }
 
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = "";
+      }
+
       const wasActive = session.active;
       const initialTracksSnapshot = session.initialTracks;
       dragSessionRef.current = null;
       dragOffsetYRef.current = 0;
+      cachedRectsRef.current = null;
       setDraggingId(null);
-      setDragOffsetY(0);
 
       if (!wasActive) return;
 
@@ -1056,7 +1200,7 @@ export function GuidedTracks({
         void persistTrackOrder(currentTracks, initialTracksSnapshot);
       }
     },
-    [persistTrackOrder]
+    [persistTrackOrder, setTracks]
   );
 
   useEffect(() => {
@@ -1094,18 +1238,20 @@ export function GuidedTracks({
         return;
       }
 
-      // Measure resting slot rects (compensating for the dragged card's current translateY)
-      const currentOffset = dragOffsetYRef.current;
-      const itemRects = currentList.map((item) => {
-        const el = itemElementsRef.current.get(item.id);
-        if (!el) return { top: 0, height: 0 };
-        const rect = el.getBoundingClientRect();
-        const isDragged = item.id === session.trackId;
-        return {
-          top: isDragged ? rect.top - currentOffset : rect.top,
-          height: rect.height,
-        };
-      });
+      const cached = cachedRectsRef.current;
+      const itemRects =
+        cached && cached.rects.length === currentList.length
+          ? cached.scrollY === window.scrollY
+            ? cached.rects
+            : cached.rects.map((r) => ({
+                top: r.top - (window.scrollY - cached.scrollY),
+                height: r.height,
+              }))
+          : measureItemRects(
+              currentList,
+              session.trackId,
+              dragOffsetYRef.current
+            );
 
       const targetIndex = computeGroupedTargetIndex(
         event.clientY,
@@ -1121,6 +1267,7 @@ export function GuidedTracks({
 
         const reordered = reorderItems(currentList, currentIndex, targetIndex);
         tracksRef.current = reordered;
+        cachedRectsRef.current = null;
         setTracks(reordered);
 
         if (
@@ -1134,7 +1281,10 @@ export function GuidedTracks({
 
       const nextOffset = event.clientY - session.anchorY;
       dragOffsetYRef.current = nextOffset;
-      setDragOffsetY(nextOffset);
+      const draggedEl = itemElementsRef.current.get(session.trackId);
+      if (draggedEl) {
+        draggedEl.style.transform = `translate3d(0, ${nextOffset}px, 0) scale(1.02)`;
+      }
 
       // Gentle edge auto-scroll when dragging near top or bottom of viewport
       const edgeThreshold = 72;
@@ -1166,7 +1316,7 @@ export function GuidedTracks({
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
     };
-  }, [activateDrag, endDrag]);
+  }, [activateDrag, endDrag, measureItemRects, setTracks]);
 
   // Lock touch scrolling and text selection only while a drag is actively in progress
   useEffect(() => {
@@ -1479,7 +1629,7 @@ export function GuidedTracks({
                         })
                       }
                       aria-label={`${m.guided.playlists.playPlaylist} ${playlist.name}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[#fcfaf6] dark:hover:text-[#151917]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] dark:hover:text-[#151917]"
                     >
                       <Play className="h-4 w-4 fill-current" />
                     </button>
@@ -1491,65 +1641,106 @@ export function GuidedTracks({
             <ul className="flex flex-col gap-2.5">
               {offlinePlayableTracks.map((track) => {
                 const meta = offlineGuided.savedAudio[track.id];
+                const isConfirmingOfflineRemoval =
+                  confirmRemoveOfflineId === track.id;
                 return (
                   <li
                     key={track.id}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-2xl border p-3 shadow-xs transition-colors",
+                      "flex flex-col gap-2.5 rounded-2xl border p-3 shadow-xs transition-colors",
                       track.isFavorite
                         ? "border-[var(--warm-amber)]/40 bg-[color-mix(in_srgb,var(--surface)_94%,var(--warm-amber)_6%)] hover:border-[var(--warm-amber)]/55 dark:border-[var(--warm-amber)]/35 dark:bg-[color-mix(in_srgb,var(--surface)_92%,var(--warm-amber)_8%)]"
                         : "border-black/6 bg-[var(--surface)] hover:border-[var(--accent)]/35 dark:border-white/10"
                     )}
                   >
-                    <button
-                      type="button"
-                      onClick={() => openTrackPlayer(track.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                        <Music2 className="h-5 w-5" />
-                        <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-white">
-                          <Play className="h-4 w-4 fill-current" />
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => openTrackPlayer(track.id)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                          <Music2 className="h-5 w-5" />
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25 text-white">
+                            <Play className="h-4 w-4 fill-current" />
+                          </span>
+                        </div>
 
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                          {track.title}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-[var(--foreground)]">
+                            {track.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--foreground-muted)]">
+                            {meta && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                {m.guided.savedOfflineBadge(
+                                  formatBytesLabel(meta.bytes)
+                                )}
+                              </span>
+                            )}
+                            {track.author && (
+                              <span className="truncate">{track.author}</span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {track.isFavorite && (
+                        <span
+                          aria-label={m.guided.favoritesSection}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--warm-amber)]"
+                        >
+                          <Star className="h-3.5 w-3.5 fill-current" />
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        data-no-drag="true"
+                        onClick={() =>
+                          setConfirmRemoveOfflineId((prev) =>
+                            prev === track.id ? null : track.id
+                          )
+                        }
+                        aria-label={m.guided.removeOfflineAria(track.title)}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {isConfirmingOfflineRemoval && (
+                      <div
+                        data-no-drag="true"
+                        className="flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3"
+                      >
+                        <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                          {m.guided.removeOfflineConfirm}
                         </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--foreground-muted)]">
-                          {meta && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                              <CheckCircle2 className="h-2.5 w-2.5" />
-                              {m.guided.savedOfflineBadge(
-                                formatBytesLabel(meta.bytes)
-                              )}
-                            </span>
-                          )}
-                          {track.author && (
-                            <span className="truncate">{track.author}</span>
-                          )}
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            data-no-drag="true"
+                            onClick={() => setConfirmRemoveOfflineId(null)}
+                            className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                          >
+                            {m.common.cancel}
+                          </button>
+                          <button
+                            type="button"
+                            data-no-drag="true"
+                            onClick={() => {
+                              setConfirmRemoveOfflineId(null);
+                              void removeTrackAudioOffline(track.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700"
+                          >
+                            {m.common.delete}
+                          </button>
                         </div>
                       </div>
-                    </button>
-
-                    {track.isFavorite && (
-                      <span
-                        aria-label={m.guided.favoritesSection}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--warm-amber)]"
-                      >
-                        <Star className="h-3.5 w-3.5 fill-current" />
-                      </span>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => void removeTrackAudioOffline(track.id)}
-                      aria-label={m.guided.removeOfflineAria(track.title)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </li>
                 );
               })}
@@ -1577,7 +1768,7 @@ export function GuidedTracks({
             <button
               type="button"
               onClick={onSwitchToTimer}
-              className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               <Timer className="h-4 w-4" />
               {m.guided.openTimer}
@@ -1608,7 +1799,7 @@ export function GuidedTracks({
             <form action={signInWithGoogle} className="mt-5">
               <button
                 type="submit"
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
               >
                 <LogIn className="h-4 w-4" />
                 {m.common.continueWithGoogle}
@@ -1719,7 +1910,7 @@ export function GuidedTracks({
                 setIsImportingPlaylist(false);
                 setErrorMessage(null);
               }}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               {isCreatingPlaylist ? (
                 <>
@@ -1757,7 +1948,7 @@ export function GuidedTracks({
                 placeholder={m.guided.playlists.namePlaceholder}
                 value={newPlaylistName}
                 onChange={(event) => setNewPlaylistName(event.target.value)}
-                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
             </div>
 
@@ -1777,14 +1968,14 @@ export function GuidedTracks({
                 onChange={(event) =>
                   setNewPlaylistDescription(event.target.value)
                 }
-                className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
             </div>
 
             <button
               type="submit"
               disabled={isSavingPlaylist || !newPlaylistName.trim()}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
             >
               {isSavingPlaylist ? (
                 <>
@@ -1832,13 +2023,13 @@ export function GuidedTracks({
         ) : (
           <ul className="flex flex-col gap-2.5">
             {playlists.map((playlist) => {
-              const resolvedTracks = resolvePlaylistTracks(playlist, tracks);
+              const resolvedTracks = resolvePlaylistTracks(playlist, trackById);
               const offlineCount = filterOfflinePlayablePlaylistTracks(
                 playlist,
-                tracks,
+                trackById,
                 offlineGuided.savedAudio
               ).length;
-              const cover = getPlaylistCoverThumbnail(playlist, tracks);
+              const cover = getPlaylistCoverThumbnail(playlist, trackById);
 
               return (
                 <li
@@ -1903,7 +2094,7 @@ export function GuidedTracks({
                         })
                       }
                       aria-label={`${m.guided.playlists.playPlaylist} ${playlist.name}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[#fcfaf6] dark:hover:text-[#151917]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] dark:hover:text-[#151917]"
                     >
                       <Play className="h-4 w-4 fill-current" />
                     </button>
@@ -1941,7 +2132,7 @@ export function GuidedTracks({
         <button
           type="button"
           onClick={() => (isAdding ? resetForm() : setIsAdding(true))}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
         >
           {isAdding ? (
             <>
@@ -1986,7 +2177,7 @@ export function GuidedTracks({
               placeholder={m.guided.urlPlaceholder}
               value={urlInput}
               onChange={(event) => handleUrlChange(event.target.value)}
-              className="h-11 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-9 pl-9 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-11 w-full rounded-xl border border-black/10 bg-[var(--background)] pr-9 pl-9 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
             {isResolving && (
               <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-[var(--accent)]" />
@@ -2005,7 +2196,7 @@ export function GuidedTracks({
                 onClick={() =>
                   handleOpenImportWithUrl(detectedPlaylistUrl.canonicalUrl)
                 }
-                className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
               >
                 {m.guided.importDetectedPlaylist}
               </button>
@@ -2031,7 +2222,7 @@ export function GuidedTracks({
               placeholder={m.guided.titlePlaceholder}
               value={titleInput}
               onChange={(event) => setTitleInput(event.target.value)}
-              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-10 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
           </div>
 
@@ -2060,7 +2251,7 @@ export function GuidedTracks({
                     }
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       isSelected
-                        ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                         : "bg-[var(--surface-muted)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                     }`}
                   >
@@ -2075,7 +2266,7 @@ export function GuidedTracks({
               placeholder={m.guided.customTagPlaceholder}
               value={customTagInput}
               onChange={(event) => setCustomTagInput(event.target.value)}
-              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+              className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
             />
           </div>
 
@@ -2088,7 +2279,7 @@ export function GuidedTracks({
           <button
             type="submit"
             disabled={isSaving || !urlInput.trim()}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isSaving ? (
               <>
@@ -2108,6 +2299,33 @@ export function GuidedTracks({
         </p>
       )}
 
+      {/* Library search (shown once the library is large enough to need it) */}
+      {showSearch && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--foreground-muted)]" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={m.guided.searchPlaceholder}
+            aria-label={m.guided.searchPlaceholder}
+            enterKeyHint="search"
+            autoComplete="off"
+            className="h-9 w-full rounded-full border border-black/8 bg-[var(--surface)] pr-9 pl-8 text-base text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] sm:text-xs dark:border-white/10 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label={m.guided.clearSearchAria}
+              className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Single-row Filter Bar (Favorites chip + Tags) */}
       {(hasFavorites || availableTags.length > 0) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -2116,7 +2334,7 @@ export function GuidedTracks({
             onClick={() => setSelectedFilter(null)}
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
               effectiveFilter === null
-                ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                 : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
             }`}
           >
@@ -2134,7 +2352,7 @@ export function GuidedTracks({
               }
               className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 effectiveFilter?.type === "favorites"
-                  ? "bg-[var(--warm-amber)] text-[#fcfaf6] dark:text-[#151917]"
+                  ? "bg-[var(--warm-amber)] text-[var(--accent-foreground)]"
                   : "border border-[var(--warm-amber)]/30 bg-[var(--surface)] text-[var(--warm-amber)] hover:bg-[var(--warm-amber)]/10"
               }`}
             >
@@ -2155,7 +2373,7 @@ export function GuidedTracks({
                 }
                 className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                   isSelected
-                    ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                    ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                     : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
                 }`}
               >
@@ -2174,12 +2392,16 @@ export function GuidedTracks({
           <p className="mt-3 text-sm font-medium text-[var(--foreground)]">
             {tracks.length === 0
               ? m.guided.noTracksTitle
-              : m.guided.noTagMatchTitle}
+              : isSearchActive
+                ? m.guided.noSearchMatchTitle
+                : m.guided.noTagMatchTitle}
           </p>
           <p className="mt-1 max-w-xs text-xs text-[var(--foreground-muted)]">
             {tracks.length === 0
               ? m.guided.noTracksBody
-              : m.guided.noTagMatchBody}
+              : isSearchActive
+                ? m.guided.noSearchMatchBody
+                : m.guided.noTagMatchBody}
           </p>
         </div>
       ) : (
@@ -2199,6 +2421,7 @@ export function GuidedTracks({
               const groupSize = track.isFavorite ? favoriteCount : otherCount;
               const canDrag =
                 effectiveFilter === null &&
+                !isSearchActive &&
                 editingTrackId === null &&
                 groupSize >= 2;
 
@@ -2218,7 +2441,7 @@ export function GuidedTracks({
                   style={
                     isDragged
                       ? {
-                          transform: `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)`,
+                          willChange: "transform",
                         }
                       : undefined
                   }
@@ -2392,11 +2615,11 @@ export function GuidedTracks({
                       <button
                         type="button"
                         data-no-drag="true"
-                        onClick={() =>
-                          isEditing
-                            ? cancelEditingTrack()
-                            : startEditingTrack(track)
-                        }
+                        onClick={() => {
+                          setConfirmDeleteTrackId(null);
+                          if (isEditing) cancelEditingTrack();
+                          else startEditingTrack(track);
+                        }}
                         aria-label={`${m.common.edit} ${track.title}`}
                         className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] sm:h-8 sm:w-8"
                       >
@@ -2410,9 +2633,14 @@ export function GuidedTracks({
                       <button
                         type="button"
                         data-no-drag="true"
-                        onClick={() => void handleDeleteTrack(track.id)}
+                        onClick={() => {
+                          if (isEditing) cancelEditingTrack();
+                          setConfirmDeleteTrackId((prev) =>
+                            prev === track.id ? null : track.id
+                          );
+                        }}
                         disabled={deletingId === track.id}
-                        aria-label={`Remove ${track.title}`}
+                        aria-label={m.guided.removeTrackAria(track.title)}
                         className="flex h-7 w-7 items-center justify-center rounded-xl text-[var(--foreground-muted)] transition-colors hover:bg-red-500/10 hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400 sm:h-8 sm:w-8"
                       >
                         {deletingId === track.id ? (
@@ -2423,6 +2651,40 @@ export function GuidedTracks({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Delete Track Confirmation */}
+                  {confirmDeleteTrackId === track.id && (
+                    <div
+                      data-no-drag="true"
+                      className="flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3"
+                    >
+                      <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                        {m.guided.deleteTrackConfirm}
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          data-no-drag="true"
+                          onClick={() => setConfirmDeleteTrackId(null)}
+                          className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                        >
+                          {m.common.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          data-no-drag="true"
+                          disabled={deletingId === track.id}
+                          onClick={() => void handleDeleteTrack(track.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {deletingId === track.id && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          {m.common.delete}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Inline Title & Tags Editor */}
                   {isEditing && (
@@ -2438,7 +2700,7 @@ export function GuidedTracks({
                           setEditTitleDraft(event.target.value)
                         }
                         placeholder={m.guided.editTrackTitlePlaceholder}
-                        className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                        className="h-9 w-full rounded-xl border border-black/10 bg-[var(--background)] px-3 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
                       />
 
                       <div className="flex flex-wrap gap-1.5">
@@ -2464,7 +2726,7 @@ export function GuidedTracks({
                               }
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                                 isSelected
-                                  ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                                  ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                                   : "bg-[var(--surface-muted)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
                               }`}
                             >
@@ -2483,7 +2745,7 @@ export function GuidedTracks({
                           onChange={(event) =>
                             setEditCustomTagDraft(event.target.value)
                           }
-                          className="h-8 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                          className="h-8 min-w-0 flex-1 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
                         />
                         <button
                           type="button"
@@ -2496,7 +2758,7 @@ export function GuidedTracks({
                           type="button"
                           onClick={() => void handleSaveTrackEdit(track.id)}
                           disabled={isSavingEdit || !editTitleDraft.trim()}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-50 dark:text-[#151917]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-50"
                         >
                           {isSavingEdit ? (
                             <Loader2 className="h-3 w-3 animate-spin" />

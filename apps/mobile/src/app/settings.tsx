@@ -27,10 +27,7 @@ import { LOCALE_META, SUPPORTED_LOCALES } from "@bodhi/core/i18n";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import { API_BASE_URL } from "../platform/api";
 import { triggerSelectionHaptic } from "../platform/haptics";
-import {
-  getHealthBridgeStatus,
-  setHealthSyncPreference,
-} from "../platform/health";
+import { getHealthBridgeStatus } from "../platform/health";
 import { syncPracticeReminders } from "../platform/reminders";
 import {
   readReminderPreferences,
@@ -40,8 +37,6 @@ import {
 import { useBodhiData } from "../state/AppDataContext";
 import { useBodhiI18n } from "../state/I18nContext";
 import { useBodhiTheme } from "../state/ThemeContext";
-
-const WEEKDAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -54,9 +49,7 @@ export default function SettingsScreen() {
   const [reminders, setReminders] = useState<ReminderPreferences>(() =>
     readReminderPreferences()
   );
-  const [healthStatus, setHealthStatus] = useState(() =>
-    getHealthBridgeStatus()
-  );
+  const healthStatus = getHealthBridgeStatus();
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -64,8 +57,8 @@ export default function SettingsScreen() {
       await signInWithGoogle();
     } catch (err) {
       Alert.alert(
-        "Sign-In",
-        err instanceof Error ? err.message : "Could not complete Google sign-in."
+        m.settings.signInTitle,
+        err instanceof Error ? err.message : m.settings.signInGoogleError
       );
     } finally {
       setAuthBusy(false);
@@ -78,8 +71,8 @@ export default function SettingsScreen() {
       await signInWithApple();
     } catch (err) {
       Alert.alert(
-        "Sign in with Apple",
-        err instanceof Error ? err.message : "Could not complete Apple sign-in."
+        m.settings.signInAppleTitle,
+        err instanceof Error ? err.message : m.settings.signInAppleError
       );
     } finally {
       setAuthBusy(false);
@@ -88,12 +81,12 @@ export default function SettingsScreen() {
 
   const handleDeleteAccount = () => {
     Alert.alert(
-      "Delete Account",
-      "This permanently deletes your Bodhi account, meditation history, presets, and saved tracks from the cloud. This action cannot be undone.",
+      m.settings.deleteAccountConfirmTitle,
+      m.settings.deleteAccountConfirmBody,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: m.common.cancel, style: "cancel" },
         {
-          text: "Delete Permanently",
+          text: m.settings.deletePermanently,
           style: "destructive",
           onPress: async () => {
             setAuthBusy(true);
@@ -101,7 +94,7 @@ export default function SettingsScreen() {
               await deleteAccount();
               router.back();
             } catch {
-              Alert.alert("Error", "Could not delete your account. Please try again.");
+              Alert.alert(m.settings.deleteAccountConfirmTitle, m.settings.deleteAccountError);
             } finally {
               setAuthBusy(false);
             }
@@ -117,8 +110,8 @@ export default function SettingsScreen() {
     if (res.permissionDenied) {
       setReminders({ ...next, enabled: false });
       Alert.alert(
-        "Notifications Disabled",
-        "Enable notification permissions in system settings to receive daily practice reminders."
+        m.settings.notificationsDisabledTitle,
+        m.settings.notificationsDisabledBody
       );
     }
   };
@@ -141,12 +134,6 @@ export default function SettingsScreen() {
     void updateReminders({ ...reminders, weekdays: nextDays });
   };
 
-  const toggleHealthSync = async (enabled: boolean) => {
-    triggerSelectionHaptic();
-    const updated = await setHealthSyncPreference(enabled);
-    setHealthStatus(updated);
-  };
-
   const formattedTime = `${String(reminders.hour).padStart(2, "0")}:${String(
     reminders.minute
   ).padStart(2, "0")}`;
@@ -158,12 +145,12 @@ export default function SettingsScreen() {
     >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>
-          Settings
+          {m.settings.title}
         </Text>
         <Pressable
           onPress={() => router.back()}
           style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
-          accessibilityLabel="Close settings"
+          accessibilityLabel={m.settings.closeAria}
         >
           <X size={18} color={colors.foreground} />
         </Pressable>
@@ -181,7 +168,7 @@ export default function SettingsScreen() {
           ]}
         >
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            Account & Cloud Sync
+            {m.settings.accountTitle}
           </Text>
 
           {user ? (
@@ -220,7 +207,7 @@ export default function SettingsScreen() {
                 >
                   <Trash2 size={15} color={colors.danger} />
                   <Text style={[styles.actionBtnText, { color: colors.danger }]}>
-                    Delete Account
+                    {m.settings.deleteAccount}
                   </Text>
                 </Pressable>
               </View>
@@ -228,8 +215,7 @@ export default function SettingsScreen() {
           ) : (
             <View style={styles.signInStack}>
               <Text style={[styles.helperText, { color: colors.foregroundMuted }]}>
-                Timer and Guided Breathing work offline without an account. Sign
-                in to sync history, presets, and guided tracks across devices.
+                {m.settings.accountHelper}
               </Text>
 
               {authBusy ? (
@@ -265,9 +251,14 @@ export default function SettingsScreen() {
                       },
                     ]}
                   >
-                    <LogIn size={16} color="#ffffff" />
-                    <Text style={styles.googleButtonText}>
-                      Continue with Google
+                    <LogIn size={16} color={colors.accentForeground} />
+                    <Text
+                      style={[
+                        styles.googleButtonText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
+                      {m.settings.continueWithGoogle}
                     </Text>
                   </Pressable>
                 </>
@@ -287,7 +278,7 @@ export default function SettingsScreen() {
             <View style={styles.rowIcon}>
               <Bell size={17} color={colors.accent} />
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                Daily Practice Reminders
+                {m.settings.remindersTitle}
               </Text>
             </View>
             <Switch
@@ -330,7 +321,7 @@ export default function SettingsScreen() {
               </View>
 
               <View style={styles.weekdayRow}>
-                {WEEKDAY_LABELS.map((label, idx) => {
+                {m.history.calendar.weekdays.map((label, idx) => {
                   const weekday = idx + 1;
                   const active = reminders.weekdays.includes(weekday);
                   return (
@@ -349,7 +340,11 @@ export default function SettingsScreen() {
                       <Text
                         style={[
                           styles.weekdayText,
-                          { color: active ? "#ffffff" : colors.foregroundMuted },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foregroundMuted,
+                          },
                         ]}
                       >
                         {label}
@@ -362,8 +357,8 @@ export default function SettingsScreen() {
           ) : null}
         </View>
 
-        {/* Mindful Minutes Health Integration */}
-        {healthStatus.supported ? (
+        {/* Mindful Minutes Health Integration (Planned) */}
+        {Platform.OS === "ios" || Platform.OS === "android" ? (
           <View
             style={[
               styles.card,
@@ -379,15 +374,27 @@ export default function SettingsScreen() {
                   {healthStatus.platformName}
                 </Text>
               </View>
-              <Switch
-                value={healthStatus.enabled}
-                onValueChange={(val) => void toggleHealthSync(val)}
-                trackColor={{ false: colors.surfaceMuted, true: colors.accent }}
-              />
+              <View
+                style={[
+                  styles.comingSoonBadge,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.comingSoonText,
+                    { color: colors.foregroundMuted },
+                  ]}
+                >
+                  {m.settings.comingSoon}
+                </Text>
+              </View>
             </View>
             <Text style={[styles.helperText, { color: colors.foregroundMuted }]}>
-              Automatically record completed meditation and breathing sessions
-              as Mindful Minutes.
+              {m.settings.healthPlannedBody(healthStatus.platformName)}
             </Text>
           </View>
         ) : null}
@@ -400,11 +407,17 @@ export default function SettingsScreen() {
           ]}
         >
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            Appearance
+            {m.settings.appearanceTitle}
           </Text>
           <View style={styles.chipRow}>
             {(["system", "light", "dark"] as ThemePreference[]).map((opt) => {
               const selected = preference === opt;
+              const optLabel =
+                opt === "system"
+                  ? m.settings.themeSystem
+                  : opt === "light"
+                  ? m.settings.themeLight
+                  : m.settings.themeDark;
               return (
                 <Pressable
                   key={opt}
@@ -424,10 +437,14 @@ export default function SettingsScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      { color: selected ? "#ffffff" : colors.foreground },
+                      {
+                        color: selected
+                          ? colors.accentForeground
+                          : colors.foreground,
+                      },
                     ]}
                   >
-                    {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                    {optLabel}
                   </Text>
                 </Pressable>
               );
@@ -440,7 +457,7 @@ export default function SettingsScreen() {
               { color: colors.foreground, marginTop: 12 },
             ]}
           >
-            Language
+            {m.settings.languageTitle}
           </Text>
           <View style={styles.chipRow}>
             {SUPPORTED_LOCALES.map((code) => {
@@ -464,7 +481,11 @@ export default function SettingsScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      { color: selected ? "#ffffff" : colors.foreground },
+                      {
+                        color: selected
+                          ? colors.accentForeground
+                          : colors.foreground,
+                      },
                     ]}
                   >
                     {LOCALE_META[code].nativeLabel}
@@ -487,7 +508,7 @@ export default function SettingsScreen() {
             style={styles.linkRow}
           >
             <Text style={[styles.linkText, { color: colors.foreground }]}>
-              Privacy Policy
+              {m.settings.privacyPolicy}
             </Text>
             <ExternalLink size={15} color={colors.foregroundMuted} />
           </Pressable>
@@ -497,7 +518,7 @@ export default function SettingsScreen() {
             style={styles.linkRow}
           >
             <Text style={[styles.linkText, { color: colors.foreground }]}>
-              Support & FAQ
+              {m.settings.support}
             </Text>
             <ExternalLink size={15} color={colors.foregroundMuted} />
           </Pressable>
@@ -576,8 +597,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   googleButtonText: {
-    color: "#ffffff",
     fontSize: 15,
+    fontWeight: "600",
+  },
+  comingSoonBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+  },
+  comingSoonText: {
+    fontSize: 11,
     fontWeight: "600",
   },
   rowBetween: {

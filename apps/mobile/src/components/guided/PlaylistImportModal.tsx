@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import type { ImportExternalPlaylistResponse } from "@bodhi/core/api";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import {
@@ -186,7 +187,10 @@ export function PlaylistImportModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={styles.headerLeft}>
             <ListMusic size={18} color={colors.accent} />
@@ -196,6 +200,7 @@ export function PlaylistImportModal({
           </View>
           <Pressable
             onPress={onClose}
+            hitSlop={10}
             style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
           >
             <X size={18} color={colors.foreground} />
@@ -240,9 +245,12 @@ export function PlaylistImportModal({
               ]}
             >
               {resolving ? (
-                <ActivityIndicator color="#ffffff" size="small" />
+                <ActivityIndicator
+                  color={colors.accentForeground}
+                  size="small"
+                />
               ) : (
-                <Download size={16} color="#ffffff" />
+                <Download size={16} color={colors.accentForeground} />
               )}
             </Pressable>
           </View>
@@ -470,7 +478,9 @@ export function PlaylistImportModal({
                           },
                         ]}
                       >
-                        {checked ? <Check size={12} color="#ffffff" /> : null}
+                        {checked ? (
+                          <Check size={12} color={colors.accentForeground} />
+                        ) : null}
                       </View>
                       <View style={styles.trackMeta}>
                         <Text
@@ -508,9 +518,17 @@ export function PlaylistImportModal({
                 ]}
               >
                 {importing ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Text style={styles.submitBtnText}>
+                  <Text
+                    style={[
+                      styles.submitBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {mode === "new"
                       ? m.guided.playlists.importConfirmNew(selectedCount)
                       : m.guided.playlists.importConfirmExisting(selectedCount)}
@@ -520,7 +538,7 @@ export function PlaylistImportModal({
             </View>
           ) : null}
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -635,5 +653,5 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: "center",
   },
-  submitBtnText: { color: "#ffffff", fontSize: 14, fontWeight: "600" },
+  submitBtnText: { fontSize: 14, fontWeight: "600" },
 });

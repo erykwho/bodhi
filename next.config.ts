@@ -26,6 +26,24 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/audio/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+      {
+        source: "/icons/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
     ];
   },
 };
@@ -37,6 +55,12 @@ export default withSentryConfig(nextConfig, {
   silent: !process.env.CI,
   sourcemaps: {
     disable: !process.env.SENTRY_AUTH_TOKEN,
+  },
+  bundleSizeOptimizations: {
+    excludeDebugStatements: true,
+    excludeReplayIframe: true,
+    excludeReplayShadowDom: true,
+    excludeReplayWorker: true,
   },
   telemetry: false,
 });

@@ -38,72 +38,88 @@ export default async function HomePage(props: {
   let initialPlaylists: TrackPlaylistItem[] = [];
   let initialSessions: MeditationSessionItem[] = [];
   let initialPresets: TimerPresetItem[] = [];
+  const shouldLoadAllOnSsr = initialRoute.tab !== "timer";
 
   if (user) {
     try {
-      const [trackRows, playlistRows, sessionRows, presetRows] =
-        await Promise.all([
-          prisma.favoriteTrack.findMany({
-            where: { userId: user.id },
-            orderBy: [
-              { isFavorite: "desc" },
-              { position: "asc" },
-              { createdAt: "desc" },
-            ],
-          }),
-          prisma.trackPlaylist.findMany({
-            where: { userId: user.id },
-            orderBy: [{ position: "asc" }, { createdAt: "desc" }],
-            include: PLAYLIST_INCLUDE_ITEMS,
-          }),
-          prisma.meditationSession.findMany({
-            where: { userId: user.id },
-            orderBy: { endedAt: "desc" },
-            take: 200,
-          }),
-          prisma.timerPreset.findMany({
-            where: { userId: user.id },
-            orderBy: { createdAt: "asc" },
-            take: MAX_TIMER_PRESETS,
-          }),
-        ]);
+      if (shouldLoadAllOnSsr) {
+        const [trackRows, playlistRows, sessionRows, presetRows] =
+          await Promise.all([
+            prisma.favoriteTrack.findMany({
+              where: { userId: user.id },
+              orderBy: [
+                { isFavorite: "desc" },
+                { position: "asc" },
+                { createdAt: "desc" },
+              ],
+            }),
+            prisma.trackPlaylist.findMany({
+              where: { userId: user.id },
+              orderBy: [{ position: "asc" }, { createdAt: "desc" }],
+              include: PLAYLIST_INCLUDE_ITEMS,
+            }),
+            prisma.meditationSession.findMany({
+              where: { userId: user.id },
+              orderBy: { endedAt: "desc" },
+              take: 200,
+            }),
+            prisma.timerPreset.findMany({
+              where: { userId: user.id },
+              orderBy: { createdAt: "asc" },
+              take: MAX_TIMER_PRESETS,
+            }),
+          ]);
 
-      initialTracks = trackRows.map((track) => ({
-        id: track.id,
-        provider: track.provider,
-        url: track.url,
-        externalId: track.externalId,
-        title: track.title,
-        author: track.author,
-        thumbnailUrl: track.thumbnailUrl,
-        tags: track.tags,
-        isFavorite: track.isFavorite,
-        createdAt: track.createdAt.toISOString(),
-      }));
+        initialTracks = trackRows.map((track) => ({
+          id: track.id,
+          provider: track.provider,
+          url: track.url,
+          externalId: track.externalId,
+          title: track.title,
+          author: track.author,
+          thumbnailUrl: track.thumbnailUrl,
+          tags: track.tags,
+          isFavorite: track.isFavorite,
+          createdAt: track.createdAt.toISOString(),
+        }));
 
-      initialPlaylists = playlistRows.map(serializePlaylist);
+        initialPlaylists = playlistRows.map(serializePlaylist);
 
-      initialSessions = sessionRows.map((session) => ({
-        id: session.id,
-        mode: session.mode,
-        trackId: session.trackId,
-        trackTitle: session.trackTitle,
-        trackProvider: session.trackProvider,
-        breathingPattern: session.breathingPattern ?? null,
-        plannedDurationSec: session.plannedDurationSec,
-        actualDurationSec: session.actualDurationSec,
-        completed: session.completed,
-        note: session.note,
-        startedAt: session.startedAt.toISOString(),
-        endedAt: session.endedAt.toISOString(),
-      }));
+        initialSessions = sessionRows.map((session) => ({
+          id: session.id,
+          mode: session.mode,
+          trackId: session.trackId,
+          trackTitle: session.trackTitle,
+          trackProvider: session.trackProvider,
+          breathingPattern: session.breathingPattern ?? null,
+          plannedDurationSec: session.plannedDurationSec,
+          actualDurationSec: session.actualDurationSec,
+          completed: session.completed,
+          note: session.note,
+          startedAt: session.startedAt.toISOString(),
+          endedAt: session.endedAt.toISOString(),
+        }));
 
-      initialPresets = presetRows.map((preset) => ({
-        id: preset.id,
-        name: preset.name,
-        preferences: parseTimerPreferences(preset.config),
-        createdAt: preset.createdAt.toISOString(),
-      }));
+        initialPresets = presetRows.map((preset) => ({
+          id: preset.id,
+          name: preset.name,
+          preferences: parseTimerPreferences(preset.config),
+          createdAt: preset.createdAt.toISOString(),
+        }));
+      } else {
+        const presetRows = await prisma.timerPreset.findMany({
+          where: { userId: user.id },
+          orderBy: { createdAt: "asc" },
+          take: MAX_TIMER_PRESETS,
+        });
+
+        initialPresets = presetRows.map((preset) => ({
+          id: preset.id,
+          name: preset.name,
+          preferences: parseTimerPreferences(preset.config),
+          createdAt: preset.createdAt.toISOString(),
+        }));
+      }
     } catch (err) {
       console.error("[HomePage] Failed to load user data:", err);
     }
@@ -117,6 +133,10 @@ export default async function HomePage(props: {
       initialPlaylists={initialPlaylists}
       initialSessions={initialSessions}
       initialPresets={initialPresets}
+      initialDataLoaded={{
+        tracks: !user || shouldLoadAllOnSsr,
+        sessions: !user || shouldLoadAllOnSsr,
+      }}
       authError={authError}
       initialRoute={initialRoute}
     />

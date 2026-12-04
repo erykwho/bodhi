@@ -51,12 +51,15 @@ interface NavigateOptions {
   transition?: NavigationTransition;
 }
 
-interface NavigationContextValue {
+export interface NavigationStateContextValue {
   route: AppRoute;
   canGoBackInApp: boolean;
   hasOpenOverlay: boolean;
   transition: NavigationTransition;
   transitionNonce: number;
+}
+
+export interface NavigationActionsContextValue {
   navigate: (nextRoute: AppRoute, options?: NavigateOptions) => void;
   goBack: (
     fallbackRoute?: AppRoute | null,
@@ -69,6 +72,9 @@ interface NavigationContextValue {
     onBack: () => SessionBackGuardResult
   ) => () => void;
 }
+
+export type NavigationContextValue = NavigationStateContextValue &
+  NavigationActionsContextValue;
 
 function writeBrowserHistory(
   method: "pushState" | "replaceState",
@@ -86,7 +92,10 @@ function writeBrowserHistory(
   }
 }
 
-const NavigationContext = createContext<NavigationContextValue | null>(null);
+const NavigationStateContext =
+  createContext<NavigationStateContextValue | null>(null);
+const NavigationActionsContext =
+  createContext<NavigationActionsContextValue | null>(null);
 
 interface NavigationProviderProps {
   initialRoute?: AppRoute;
@@ -510,46 +519,64 @@ export function NavigationProvider({
     };
   }, [applyTransition, syncCanGoBack]);
 
-  const value = useMemo<NavigationContextValue>(
+  const stateValue = useMemo<NavigationStateContextValue>(
     () => ({
       route,
       canGoBackInApp,
       hasOpenOverlay,
       transition: transitionState.transition,
       transitionNonce: transitionState.nonce,
-      navigate,
-      goBack,
-      pushOverlay,
-      dismissOverlay,
-      registerSessionGuard,
     }),
     [
       canGoBackInApp,
-      dismissOverlay,
-      goBack,
       hasOpenOverlay,
-      navigate,
-      pushOverlay,
-      registerSessionGuard,
       route,
       transitionState.nonce,
       transitionState.transition,
     ]
   );
 
+  const actionsValue = useMemo<NavigationActionsContextValue>(
+    () => ({
+      navigate,
+      goBack,
+      pushOverlay,
+      dismissOverlay,
+      registerSessionGuard,
+    }),
+    [dismissOverlay, goBack, navigate, pushOverlay, registerSessionGuard]
+  );
+
   return (
-    <NavigationContext.Provider value={value}>
-      {children}
-    </NavigationContext.Provider>
+    <NavigationActionsContext.Provider value={actionsValue}>
+      <NavigationStateContext.Provider value={stateValue}>
+        {children}
+      </NavigationStateContext.Provider>
+    </NavigationActionsContext.Provider>
   );
 }
 
+export function useNavigationActions(): NavigationActionsContextValue {
+  const actions = useContext(NavigationActionsContext);
+  if (!actions) {
+    throw new Error(
+      "useNavigationActions must be used within NavigationProvider"
+    );
+  }
+  return actions;
+}
+
 export function useAppNavigation(): NavigationContextValue {
-  const ctx = useContext(NavigationContext);
-  if (!ctx) {
+  const state = useContext(NavigationStateContext);
+  const actions = useContext(NavigationActionsContext);
+  const combined = useMemo<NavigationContextValue | null>(
+    () => (state && actions ? { ...state, ...actions } : null),
+    [actions, state]
+  );
+  if (!combined) {
     throw new Error("useAppNavigation must be used within NavigationProvider");
   }
-  return ctx;
+  return combined;
 }
 
 /**
@@ -560,7 +587,7 @@ export function useOverlayHistory(
   overlayId: string | null,
   onClose: () => void
 ): void {
-  const ctx = useContext(NavigationContext);
+  const actions = useContext(NavigationActionsContext);
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
@@ -568,12 +595,12 @@ export function useOverlayHistory(
   }, [onClose]);
 
   useEffect(() => {
-    if (!ctx || !overlayId) return;
-    ctx.pushOverlay(overlayId, () => onCloseRef.current());
+    if (!actions || !overlayId) return;
+    actions.pushOverlay(overlayId, () => onCloseRef.current());
     return () => {
-      ctx.dismissOverlay(overlayId);
+      actions.dismissOverlay(overlayId);
     };
-  }, [ctx, overlayId]);
+  }, [actions, overlayId]);
 }
 
 /**
@@ -584,7 +611,7 @@ export function useSessionBackGuard(
   needsSentinel: boolean,
   onBack: () => SessionBackGuardResult
 ): void {
-  const ctx = useContext(NavigationContext);
+  const actions = useContext(NavigationActionsContext);
   const onBackRef = useRef(onBack);
 
   useEffect(() => {
@@ -592,7 +619,9 @@ export function useSessionBackGuard(
   }, [onBack]);
 
   useEffect(() => {
-    if (!ctx || !active) return;
-    return ctx.registerSessionGuard(needsSentinel, () => onBackRef.current());
-  }, [active, ctx, needsSentinel]);
+    if (!actions || !active) return;
+    return actions.registerSessionGuard(needsSentinel, () =>
+      onBackRef.current()
+    );
+  }, [actions, active, needsSentinel]);
 }

@@ -157,13 +157,13 @@ export function BreathingSheet({
             type="button"
             onClick={onClose}
             aria-label={m.soundPicker.closeLabel}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-muted)] text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-muted)] text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 pb-5">
+        <div className="flex-1 overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {slot === "cues" ? (
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
@@ -187,7 +187,7 @@ export function BreathingSheet({
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                             isSelected
-                              ? "border-[var(--accent)] bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border-black/15 dark:border-white/20"
                           }`}
                         >
@@ -268,7 +268,7 @@ export function BreathingSheet({
                         }
                         className={`h-9 rounded-xl font-mono text-sm font-medium tabular-nums transition-colors ${
                           isSelected
-                            ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                            ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                             : "border border-black/8 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                         }`}
                       >
@@ -396,7 +396,7 @@ export function BreathingSheet({
           <button
             type="button"
             onClick={onClose}
-            className="mt-4 flex h-11 w-full items-center justify-center rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+            className="mt-4 flex h-11 w-full items-center justify-center rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
           >
             {m.common.done}
           </button>

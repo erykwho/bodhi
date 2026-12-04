@@ -17,9 +17,9 @@ import type {
   SaveSessionPayload,
 } from "@bodhi/core/history/types";
 import {
+  drainPendingSessionQueue,
   isPendingSessionId,
   mergeSessionsWithPending,
-  pendingSessionToPayload,
 } from "@bodhi/core/offline/queue";
 import type { TimerPresetItem } from "@bodhi/core/timer/presets";
 import type { TimerPreferences } from "@bodhi/core/timer/types";
@@ -97,7 +97,26 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const syncingRef = useRef(false);
+  const mountedRef = useRef(true);
   const userId = user?.id ?? null;
+  const activeUserIdRef = useRef<string | null>(userId);
+  const isOnlineRef = useRef(isOnline);
+  const wasOnlineRef = useRef(isOnline);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeUserIdRef.current = userId;
+  }, [userId]);
+
+  useEffect(() => {
+    isOnlineRef.current = isOnline;
+  }, [isOnline]);
 
   useEffect(() => {
     try {
@@ -141,7 +160,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Initial load from Keychain/Keystore + local offline cache
+  // Mount-only initial load from Keychain/Keystore + local offline cache
   useEffect(() => {
     let cancelled = false;
 
@@ -162,7 +181,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         setSessions(mergeSessionsWithPending(cachedSessions, pending));
         setIsHydrated(true);
 
-        if (isOnline) {
+        if (isOnlineRef.current) {
           void hydrateFromRemote(stored.user.id);
         }
       } else {
@@ -185,7 +204,17 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
       unsubscribe();
     };
-  }, [hydrateFromRemote, isOnline]);
+  }, [hydrateFromRemote]);
+
+  // Refresh remote data only on offline -> online transitions after boot hydration
+  useEffect(() => {
+    const wasOnline = wasOnlineRef.current;
+    wasOnlineRef.current = isOnline;
+
+    if (!wasOnline && isOnline && isHydrated && userId) {
+      void hydrateFromRemote(userId);
+    }
+  }, [hydrateFromRemote, isHydrated, isOnline, userId]);
 
   const pendingCount = useMemo(
     () =>
@@ -195,63 +224,74 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     [sessions]
   );
 
-  // Flush locally queued offline sessions whenever connection returns
+  const hasPending = pendingCount > 0;
+
+  // Flush locally queued offline sessions whenever connection returns.
+  // Never cancel an in-flight flush when `hasPending` flips true -> false;
+  // cancellation is tracked strictly via mountedRef / activeUserIdRef / isOnlineRef.
   useEffect(() => {
-    if (!isOnline || !userId || pendingCount === 0 || syncingRef.current) {
+    if (!isOnline || !userId || !hasPending || syncingRef.current) {
       return;
     }
 
     const pendingList = mobileOfflineQueue.readPendingSessions(userId);
     if (pendingList.length === 0) return;
 
-    let cancelled = false;
     syncingRef.current = true;
+    const targetUserId = userId;
+
+    const shouldContinue = () =>
+      mountedRef.current &&
+      activeUserIdRef.current === targetUserId &&
+      isOnlineRef.current;
 
     const flush = async () => {
-      setIsSyncing(true);
+      if (mountedRef.current) {
+        setIsSyncing(true);
+      }
+      let latestSyncedSessions: MeditationSessionItem[] | null = null;
       try {
-        const chronological = [...pendingList].reverse();
-        for (const pendingItem of chronological) {
-          if (cancelled) break;
-          try {
-            const { session: synced } = await bodhiApi.createSession(
-              pendingSessionToPayload(pendingItem)
-            );
-            mobileOfflineQueue.removePendingSession(userId, pendingItem.id);
-            if (!cancelled) {
-              setSessions((prev) => {
-                const next = mergeSessionsWithPending(
-                  [
-                    synced,
-                    ...prev.filter(
-                      (item) =>
-                        item.id !== pendingItem.id &&
-                        item.id !== synced.id &&
-                        !item.pendingSync &&
-                        !isPendingSessionId(item.id)
-                    ),
-                  ],
-                  mobileOfflineQueue.readPendingSessions(userId)
-                );
-                mobileOfflineQueue.writeCachedHistory(userId, next);
-                return next;
-              });
-            }
-          } catch {
-            break;
-          }
-        }
+        await drainPendingSessionQueue({
+          queue: mobileOfflineQueue,
+          userId: targetUserId,
+          shouldContinue,
+          syncSession: async (payload) => {
+            const { session } = await bodhiApi.createSession(payload);
+            return session;
+          },
+          onItemSynced: (pendingItem, synced, remainingPending) => {
+            setSessions((prev) => {
+              const next = mergeSessionsWithPending(
+                [
+                  synced,
+                  ...prev.filter(
+                    (item) =>
+                      item.id !== pendingItem.id &&
+                      item.id !== synced.id &&
+                      !item.pendingSync &&
+                      !isPendingSessionId(item.id)
+                  ),
+                ],
+                remainingPending
+              );
+              latestSyncedSessions = next;
+              return next;
+            });
+          },
+        });
       } finally {
+        if (latestSyncedSessions) {
+          mobileOfflineQueue.writeCachedHistory(targetUserId, latestSyncedSessions);
+        }
         syncingRef.current = false;
-        if (!cancelled) setIsSyncing(false);
+        if (mountedRef.current) {
+          setIsSyncing(false);
+        }
       }
     };
 
     void flush();
-    return () => {
-      cancelled = true;
-    };
-  }, [isOnline, pendingCount, userId]);
+  }, [hasPending, isOnline, userId]);
 
   const refreshAll = useCallback(async () => {
     if (!userId || !isOnline) return;

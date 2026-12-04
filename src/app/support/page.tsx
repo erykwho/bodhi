@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function SupportPage() {
   return (
     <main className="mx-auto min-h-dvh w-full max-w-2xl px-6 py-10 text-[var(--foreground)]">
-      <header className="mb-8 flex items-center justify-between">
+      <header className="mb-8 flex items-center justify-between gap-3">
         <Link
           href="/"
           className="inline-flex items-center gap-2.5 text-lg font-semibold tracking-tight"
@@ -19,12 +19,20 @@ export default function SupportPage() {
           <BodhiLogo className="h-7 w-7" />
           <span>Bodhi</span>
         </Link>
-        <Link
-          href="/privacy"
-          className="text-sm font-medium text-[var(--accent)] hover:underline"
-        >
-          Privacy Policy
-        </Link>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/privacy"
+            className="text-sm font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+          >
+            Privacy Policy
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex h-8 items-center rounded-full border border-black/8 bg-[var(--surface)] px-3 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/12"
+          >
+            &larr; Back to Bodhi
+          </Link>
+        </div>
       </header>
 
       <article className="space-y-6 rounded-3xl border border-black/6 bg-[var(--surface)] p-6 shadow-2xs sm:p-8 dark:border-white/10">
@@ -68,9 +76,10 @@ export default function SupportPage() {
           </h2>
           <p>
             You can permanently delete your Bodhi account and all synced
-            meditation history, presets, and saved links directly inside the
-            app via Settings &rarr; Delete Account. You may also request
-            deletion by emailing{" "}
+            meditation history, presets, playlists, and saved links directly
+            inside the app: on Web via the Account menu (your avatar in the top
+            bar) &rarr; Delete Account, and on Mobile via Settings &rarr; Delete
+            Account. You may also request deletion by emailing{" "}
             <a
               href="mailto:erykwho@gmail.com?subject=Bodhi%20Account%20Deletion"
               className="font-medium text-[var(--accent)] hover:underline"
@@ -97,6 +106,15 @@ export default function SupportPage() {
           </p>
         </section>
       </article>
+
+      <div className="mt-6 flex justify-center">
+        <Link
+          href="/"
+          className="inline-flex h-10 items-center rounded-full border border-black/8 bg-[var(--surface)] px-5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/12"
+        >
+          &larr; Back to Bodhi
+        </Link>
+      </div>
     </main>
   );
 }

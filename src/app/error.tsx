@@ -44,7 +44,7 @@ export default function AppError({ error, reset }: ErrorPageProps) {
           <button
             type="button"
             onClick={() => reset()}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {m.errorBoundary.tryAgain}

@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   MAX_TRACKS_PER_PLAYLIST,
@@ -23,43 +23,42 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = addTracksSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid track IDs" },
         { status: 400 }
       );
     }
 
-    const playlist = await prisma.trackPlaylist.findFirst({
-      where: { id, userId: user.id },
-      include: {
-        items: {
-          select: { trackId: true, position: true },
-          orderBy: [{ position: "asc" }, { addedAt: "asc" }],
-        },
-      },
-    });
+    const requestedIds = Array.from(new Set(parsed.data.trackIds));
+
+    const [playlist, ownedTracks] = await Promise.all([
+      prisma.trackPlaylist.findFirst({
+        where: { id, userId: user.id },
+        include: PLAYLIST_INCLUDE_ITEMS,
+      }),
+      prisma.favoriteTrack.findMany({
+        where: { userId: user.id, id: { in: requestedIds } },
+        select: { id: true },
+      }),
+    ]);
+
     if (!playlist) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
+      return privateJson({ error: "Playlist not found" }, { status: 404 });
     }
 
-    const requestedIds = Array.from(new Set(parsed.data.trackIds));
-    const ownedTracks = await prisma.favoriteTrack.findMany({
-      where: { userId: user.id, id: { in: requestedIds } },
-      select: { id: true },
-    });
     const ownedSet = new Set(ownedTracks.map((t) => t.id));
     const validIncoming = requestedIds.filter((trackId) =>
       ownedSet.has(trackId)
     );
 
     if (validIncoming.length === 0) {
-      return NextResponse.json(
+      return privateJson(
         { error: "No valid tracks found to add" },
         { status: 400 }
       );
@@ -73,12 +72,13 @@ export async function POST(
         MAX_TRACKS_PER_PLAYLIST
       );
 
+    let refreshed = playlist;
     if (addedTrackIds.length > 0) {
       const maxPos = playlist.items.reduce(
         (max, item) => Math.max(max, item.position),
         -1
       );
-      await prisma.$transaction([
+      const [, updatedPlaylist] = await prisma.$transaction([
         prisma.playlistTrack.createMany({
           data: addedTrackIds.map((trackId, index) => ({
             playlistId: playlist.id,
@@ -90,20 +90,13 @@ export async function POST(
         prisma.trackPlaylist.update({
           where: { id: playlist.id },
           data: { updatedAt: new Date() },
+          include: PLAYLIST_INCLUDE_ITEMS,
         }),
       ]);
+      refreshed = updatedPlaylist;
     }
 
-    const refreshed = await prisma.trackPlaylist.findFirst({
-      where: { id: playlist.id, userId: user.id },
-      include: PLAYLIST_INCLUDE_ITEMS,
-    });
-
-    if (!refreshed) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({
+    return privateJson({
       playlist: serializePlaylist(refreshed),
       addedCount: addedTrackIds.length,
       skippedDuplicateCount,
@@ -113,7 +106,7 @@ export async function POST(
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/:id/tracks] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to add tracks to playlist" },
       { status: 500 }
     );

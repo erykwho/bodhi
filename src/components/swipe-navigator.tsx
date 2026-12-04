@@ -113,16 +113,24 @@ export function SwipeNavigator({
       "animate-bodhi-slide-from-right",
       "animate-bodhi-slide-from-left"
     );
-    // Force reflow so rapid consecutive swipes replay the entrance cleanly
-    void content.offsetWidth;
-    content.classList.add(animClass);
 
-    const timer = window.setTimeout(() => {
-      content.classList.remove(animClass);
-    }, 220);
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer: number | undefined;
+
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        content.classList.add(animClass);
+        timer = window.setTimeout(() => {
+          content.classList.remove(animClass);
+        }, 220);
+      });
+    });
 
     return () => {
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      if (timer !== undefined) window.clearTimeout(timer);
       content.classList.remove(animClass);
     };
   }, [transition, transitionNonce]);

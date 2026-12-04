@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   MAX_EXTERNAL_PLAYLIST_IMPORT_TRACKS,
@@ -64,12 +64,12 @@ const importPlaylistSchema = z
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = importPlaylistSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid import payload" },
         { status: 400 }
       );
@@ -117,83 +117,108 @@ export async function POST(request: Request) {
     }
 
     if (canonicalTracks.length === 0) {
-      return NextResponse.json(
+      return privateJson(
         { error: "No valid YouTube or SoundCloud tracks found to import" },
         { status: 400 }
       );
     }
 
     // Verify target playlist or enforce playlist count cap before mutating tracks
-    let existingPlaylist: {
-      id: string;
-      items: Array<{ trackId: string; position: number }>;
-    } | null = null;
+    let existingPlaylist: Awaited<
+      ReturnType<typeof prisma.trackPlaylist.findFirst<{ include: typeof PLAYLIST_INCLUDE_ITEMS }>>
+    > = null;
+
+    const lastTrackPositionPromise = prisma.favoriteTrack.aggregate({
+      where: { userId: user.id, isFavorite: false },
+      _max: { position: true },
+    });
 
     if (mode === "existing") {
-      existingPlaylist = await prisma.trackPlaylist.findFirst({
-        where: { id: playlistId!, userId: user.id },
-        select: {
-          id: true,
-          items: {
-            select: { trackId: true, position: true },
-            orderBy: [{ position: "asc" }, { addedAt: "asc" }],
-          },
-        },
-      });
-      if (!existingPlaylist) {
-        return NextResponse.json(
+      const [foundPlaylist, lastTrackPosition] = await Promise.all([
+        prisma.trackPlaylist.findFirst({
+          where: { id: playlistId!, userId: user.id },
+          include: PLAYLIST_INCLUDE_ITEMS,
+        }),
+        lastTrackPositionPromise,
+      ]);
+      if (!foundPlaylist) {
+        return privateJson(
           { error: "Playlist not found" },
           { status: 404 }
         );
       }
-    } else {
-      const count = await prisma.trackPlaylist.count({
-        where: { userId: user.id },
+      existingPlaylist = foundPlaylist;
+
+      const baseTrackPos =
+        lastTrackPosition._max.position !== null
+          ? lastTrackPosition._max.position + 1
+          : 0;
+
+      await prisma.favoriteTrack.createMany({
+        data: canonicalTracks.map((track, index) => ({
+          userId: user.id,
+          provider: track.provider,
+          url: track.url,
+          externalId: track.externalId,
+          title: track.title,
+          author: track.author,
+          thumbnailUrl: track.thumbnailUrl,
+          tags: [],
+          position: baseTrackPos + index,
+        })),
+        skipDuplicates: true,
       });
+    } else {
+      const [count, lastTrackPosition] = await Promise.all([
+        prisma.trackPlaylist.count({
+          where: { userId: user.id },
+        }),
+        lastTrackPositionPromise,
+      ]);
       if (count >= MAX_PLAYLISTS_PER_USER) {
-        return NextResponse.json(
+        return privateJson(
           { error: `Maximum of ${MAX_PLAYLISTS_PER_USER} playlists reached` },
           { status: 400 }
         );
       }
+
+      const baseTrackPos =
+        lastTrackPosition._max.position !== null
+          ? lastTrackPosition._max.position + 1
+          : 0;
+
+      await prisma.favoriteTrack.createMany({
+        data: canonicalTracks.map((track, index) => ({
+          userId: user.id,
+          provider: track.provider,
+          url: track.url,
+          externalId: track.externalId,
+          title: track.title,
+          author: track.author,
+          thumbnailUrl: track.thumbnailUrl,
+          tags: [],
+          position: baseTrackPos + index,
+        })),
+        skipDuplicates: true,
+      });
     }
 
-    // Upsert each imported track into the user's unified library (preserving existing user edits)
-    const lastTrackPosition = await prisma.favoriteTrack.aggregate({
-      where: { userId: user.id, isFavorite: false },
-      _max: { position: true },
+    // Fetch all matching library tracks in one query and restore canonicalTracks order
+    const fetchedTracks = await prisma.favoriteTrack.findMany({
+      where: {
+        userId: user.id,
+        OR: canonicalTracks.map((track) => ({
+          provider: track.provider,
+          externalId: track.externalId,
+        })),
+      },
     });
-    let nextTrackPos =
-      lastTrackPosition._max.position !== null
-        ? lastTrackPosition._max.position + 1
-        : 0;
-
-    const upsertedTracks = await prisma.$transaction(
-      canonicalTracks.map((track) => {
-        const positionForCreate = nextTrackPos++;
-        return prisma.favoriteTrack.upsert({
-          where: {
-            userId_provider_externalId: {
-              userId: user.id,
-              provider: track.provider,
-              externalId: track.externalId,
-            },
-          },
-          update: {},
-          create: {
-            userId: user.id,
-            provider: track.provider,
-            url: track.url,
-            externalId: track.externalId,
-            title: track.title,
-            author: track.author,
-            thumbnailUrl: track.thumbnailUrl,
-            tags: [],
-            position: positionForCreate,
-          },
-        });
-      })
+    const trackByKey = new Map(
+      fetchedTracks.map((track) => [`${track.provider}:${track.externalId}`, track])
     );
+    const upsertedTracks = canonicalTracks
+      .map((track) => trackByKey.get(`${track.provider}:${track.externalId}`))
+      .filter((track): track is NonNullable<typeof track> => track !== undefined);
 
     const importedTrackIds = upsertedTracks.map((t) => t.id);
 
@@ -223,7 +248,7 @@ export async function POST(request: Request) {
         include: PLAYLIST_INCLUDE_ITEMS,
       });
 
-      return NextResponse.json(
+      return privateJson(
         {
           playlist: serializePlaylist(created),
           tracks: upsertedTracks.map(serializeTrack),
@@ -244,12 +269,13 @@ export async function POST(request: Request) {
         MAX_TRACKS_PER_PLAYLIST
       );
 
+    let refreshed = existingPlaylist!;
     if (addedTrackIds.length > 0) {
       const maxPos = existingPlaylist!.items.reduce(
         (max, item) => Math.max(max, item.position),
         -1
       );
-      await prisma.$transaction([
+      const [, updatedPlaylist] = await prisma.$transaction([
         prisma.playlistTrack.createMany({
           data: addedTrackIds.map((trackId, index) => ({
             playlistId: existingPlaylist!.id,
@@ -261,20 +287,13 @@ export async function POST(request: Request) {
         prisma.trackPlaylist.update({
           where: { id: existingPlaylist!.id },
           data: { updatedAt: new Date() },
+          include: PLAYLIST_INCLUDE_ITEMS,
         }),
       ]);
+      refreshed = updatedPlaylist;
     }
 
-    const refreshed = await prisma.trackPlaylist.findFirst({
-      where: { id: existingPlaylist!.id, userId: user.id },
-      include: PLAYLIST_INCLUDE_ITEMS,
-    });
-
-    if (!refreshed) {
-      return NextResponse.json({ error: "Playlist not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({
+    return privateJson({
       playlist: serializePlaylist(refreshed),
       tracks: upsertedTracks.map(serializeTrack),
       addedCount: addedTrackIds.length,
@@ -285,7 +304,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/import] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to import playlist" },
       { status: 500 }
     );

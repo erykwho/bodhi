@@ -1,6 +1,7 @@
 import {
   GUIDED_AUTO_ADVANCE_STORAGE_KEY,
   parseCachedPlaylists,
+  parseCachedTracks,
   parseGuidedAutoAdvancePreference,
 } from "@/lib/tracks/playlists";
 import { isAudioStreamProvider } from "@/lib/tracks/providers";
@@ -69,21 +70,7 @@ function parseSnapshot(raw: string | null): OfflineGuidedSnapshot {
   if (!raw) return EMPTY_SNAPSHOT;
   try {
     const parsed = JSON.parse(raw) as Partial<OfflineGuidedSnapshot>;
-    const tracks = Array.isArray(parsed.tracks)
-      ? parsed.tracks
-          .filter(
-            (item): item is FavoriteTrackItem =>
-              Boolean(item) &&
-              typeof item.id === "string" &&
-              typeof item.title === "string" &&
-              typeof item.url === "string"
-          )
-          .map((item) => ({
-            ...item,
-            tags: Array.isArray(item.tags) ? item.tags : [],
-            isFavorite: Boolean(item.isFavorite),
-          }))
-      : [];
+    const tracks = parseCachedTracks(parsed.tracks);
     const playlists = parseCachedPlaylists(parsed.playlists);
     const savedAudio: Record<string, SavedOfflineAudioMeta> = {};
     if (parsed.savedAudio && typeof parsed.savedAudio === "object") {
@@ -133,6 +120,9 @@ function writeSnapshot(next: OfflineGuidedSnapshot): void {
   if (typeof window === "undefined") return;
   try {
     const raw = JSON.stringify(next);
+    if (raw === cachedRaw) {
+      return;
+    }
     window.localStorage.setItem(OFFLINE_GUIDED_STORAGE_KEY, raw);
     cachedRaw = raw;
     cachedSnapshot = next;
@@ -212,6 +202,22 @@ export function setGuidedAutoAdvancePreference(enabled: boolean): void {
   } catch {
     // Ignore storage quota / private mode failures
   }
+}
+
+/**
+ * Atomically caches both guided tracks and playlists metadata in a single
+ * snapshot serialization/write, preserving existing savedAudio metadata.
+ */
+export function cacheGuidedSnapshot(
+  tracks: FavoriteTrackItem[],
+  playlists: TrackPlaylistItem[]
+): void {
+  const current = readSnapshot();
+  writeSnapshot({
+    tracks,
+    playlists,
+    savedAudio: current.savedAudio,
+  });
 }
 
 /**
@@ -353,6 +359,45 @@ export async function removeTrackAudioOffline(trackId: string): Promise<void> {
     playlists: current.playlists,
     savedAudio: nextSaved,
   });
+}
+
+export interface ResolvedOfflineAudioSource {
+  src: string;
+  isObjectUrl: boolean;
+}
+
+/**
+ * Resolves a locally saved offline track into an `<audio src>` URL.
+ * Prefers streaming directly through the Service Worker (`/_bodhi_offline_audio/*`
+ * with disk-backed `Blob.slice()` HTTP 206 Range support) when the SW controls
+ * the page, avoiding up to 50 MB of RAM duplication; falls back to an Object URL
+ * on uncontrolled first loads or private browsing modes.
+ */
+export async function resolveOfflineAudioSource(
+  trackId: string
+): Promise<ResolvedOfflineAudioSource | null> {
+  if (!isOfflineAudioStorageSupported()) return null;
+
+  try {
+    const cacheKey = buildOfflineAudioCacheKey(trackId);
+    const cache = await window.caches.open(OFFLINE_GUIDED_AUDIO_CACHE_NAME);
+    const response = await cache.match(cacheKey);
+    if (!response) return null;
+
+    if (
+      typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      Boolean(navigator.serviceWorker.controller)
+    ) {
+      return { src: cacheKey, isObjectUrl: false };
+    }
+
+    const blob = await response.blob();
+    if (blob.size <= 0) return null;
+    return { src: URL.createObjectURL(blob), isObjectUrl: true };
+  } catch {
+    return null;
+  }
 }
 
 /**

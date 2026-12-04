@@ -35,9 +35,9 @@ function getIntensityClasses(
 
   switch (cell.intensity) {
     case 3:
-      return `${base} bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]${ring}`;
+      return `${base} bg-[var(--accent)] text-[var(--accent-foreground)]${ring}`;
     case 2:
-      return `${base} bg-[var(--accent)]/60 text-[#fcfaf6] dark:text-[#151917]${ring}`;
+      return `${base} bg-[var(--accent)]/60 text-[var(--accent-foreground)]${ring}`;
     case 1:
       return `${base} bg-[var(--accent)]/25 text-[var(--foreground)]${ring}`;
     default:
@@ -73,6 +73,11 @@ export function HistoryCalendar({
     }).format(new Date(viewYear, viewMonth, 1));
     return raw.charAt(0).toUpperCase() + raw.slice(1);
   }, [intlTag, viewMonth, viewYear]);
+
+  const dateFormatter = useMemo(
+    () => new Intl.DateTimeFormat(intlTag, { dateStyle: "medium" }),
+    [intlTag]
+  );
 
   const handlePrevMonth = () => {
     if (viewMonth === 0) {
@@ -154,19 +159,24 @@ export function HistoryCalendar({
         {calendar.days.map((cell) => {
           const isSelected = selectedDateKey === cell.dateKey;
           const canSelect = cell.sessionCount > 0;
+          const formattedDate = dateFormatter.format(
+            new Date(viewYear, viewMonth, cell.dayOfMonth)
+          );
+          const dayDescription =
+            cell.sessionCount > 0
+              ? `${formattedDate}: ${formatTotalTime(cell.totalSeconds)} (${m.history.calendar.sessionCount(cell.sessionCount)})`
+              : formattedDate;
           return (
             <button
               key={cell.dateKey}
               type="button"
               disabled={!canSelect}
+              aria-label={dayDescription}
+              aria-pressed={isSelected}
               onClick={() =>
                 onSelectDateKey(isSelected ? null : cell.dateKey)
               }
-              title={
-                cell.sessionCount > 0
-                  ? `${cell.dateKey}: ${formatTotalTime(cell.totalSeconds)} (${cell.sessionCount})`
-                  : cell.dateKey
-              }
+              title={dayDescription}
               className={getIntensityClasses(cell, isSelected)}
             >
               {cell.dayOfMonth}
@@ -180,7 +190,9 @@ export function HistoryCalendar({
         <div className="mt-2.5 flex items-center justify-between rounded-xl bg-[var(--background)] px-3 py-1.5 text-[11px] text-[var(--foreground-muted)]">
           <span>
             <strong className="font-semibold text-[var(--foreground)]">
-              {selectedCell.dateKey}
+              {dateFormatter.format(
+                new Date(viewYear, viewMonth, selectedCell.dayOfMonth)
+              )}
             </strong>{" "}
             · {formatTotalTime(selectedCell.totalSeconds)} (
             {m.history.calendar.sessionCount(selectedCell.sessionCount)})

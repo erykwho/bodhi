@@ -57,6 +57,7 @@ model FavoriteTrack {
   @@unique([userId, provider, externalId])
   @@index([userId, position, createdAt])
   @@index([userId, isFavorite, position, createdAt])
+  @@index([userId, isFavorite(sort: Desc), position(sort: Asc), createdAt(sort: Desc)], map: "FavoriteTrack_userId_fav_pos_created_sorted_idx")
 }
 
 model TrackPlaylist {
@@ -106,6 +107,7 @@ model MeditationSession {
   createdAt          DateTime       @default(now())
 
   @@index([userId, endedAt])
+  @@index([trackId])
 }
 
 model TimerPreset {

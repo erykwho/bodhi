@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_TRACKS_PER_PLAYLIST,
   filterOfflinePlayablePlaylistTracks,
   getEligibleOfflineDownloadTracks,
   getPlaylistCoverThumbnail,
+  indexTracksById,
   mergePlaylistTrackAdditions,
   parseCachedPlaylists,
   parseGuidedAutoAdvancePreference,
@@ -138,6 +139,44 @@ describe("playlist URL parsing and domain helpers", () => {
     expect(
       getPlaylistCoverThumbnail({ trackIds: ["t3", "t1"] }, TRACKS)
     ).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+  });
+
+  it("supports pre-indexed ReadonlyMap lookups and short-circuits cover thumbnail lookup", () => {
+    const trackMap = indexTracksById(TRACKS);
+    expect(trackMap.size).toBe(3);
+
+    const playlist = { trackIds: ["t3", "t1", "t2"] };
+    expect(resolvePlaylistTracks(playlist, trackMap).map((t) => t.id)).toEqual([
+      "t3",
+      "t1",
+      "t2",
+    ]);
+
+    const saved = new Set(["t2"]);
+    expect(
+      filterOfflinePlayablePlaylistTracks(playlist, trackMap, saved).map(
+        (t) => t.id
+      )
+    ).toEqual(["t2"]);
+    expect(
+      getEligibleOfflineDownloadTracks(playlist, trackMap, saved).map(
+        (t) => t.id
+      )
+    ).toEqual(["t3"]);
+
+    // Verify cover thumbnail lookup stops as soon as the first thumbnail is found
+    const getSpy = vi.spyOn(trackMap, "get");
+    const cover = getPlaylistCoverThumbnail(
+      { trackIds: ["t1", "t2", "t3"] },
+      trackMap
+    );
+    expect(cover).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith("t1");
+    getSpy.mockRestore();
+
+    expect(getPlaylistCoverThumbnail({ trackIds: ["t2", "t3"] }, trackMap)).toBeNull();
+    expect(getPlaylistCoverThumbnail({ trackIds: ["t1"] }, new Map())).toBeNull();
   });
 
   it("computes offline-playable tracks and eligible un-downloaded tracks accurately", () => {

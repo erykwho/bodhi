@@ -1,8 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { isAudioStreamProvider } from "@bodhi/core/tracks/providers";
 import type { FavoriteTrackItem } from "@bodhi/core/tracks/types";
-import { bodhiApi } from "./api";
-import { getAccessToken } from "./secure-tokens";
+import { bodhiApi, getValidAccessToken } from "./api";
 import { mobileStorage } from "./storage";
 
 const OFFLINE_AUDIO_INDEX_KEY = "bodhi.mobile.offline.audio.v1";
@@ -96,10 +95,28 @@ export async function downloadTrackForOffline(
   const dir = getAudioDirectory();
   const targetFile = new File(dir, sanitizeFilename(track.id));
   const proxyUrl = bodhiApi.getAudioStreamUrl(track.id);
-  const token = await getAccessToken();
-  const authHeaders: Record<string, string> = token
-    ? { Authorization: `Bearer ${token}` }
-    : {};
+
+  const downloadFromProxy = async (): Promise<File> => {
+    const token = await getValidAccessToken(false);
+    const authHeaders: Record<string, string> = token
+      ? { Authorization: `Bearer ${token}` }
+      : {};
+    try {
+      return await File.downloadFileAsync(proxyUrl, targetFile, {
+        headers: authHeaders,
+        idempotent: true,
+      });
+    } catch {
+      const freshToken = await getValidAccessToken(true);
+      if (!freshToken || freshToken === token) {
+        throw new Error("Could not download audio track");
+      }
+      return File.downloadFileAsync(proxyUrl, targetFile, {
+        headers: { Authorization: `Bearer ${freshToken}` },
+        idempotent: true,
+      });
+    }
+  };
 
   let downloaded: File;
 
@@ -109,16 +126,10 @@ export async function downloadTrackForOffline(
         idempotent: true,
       });
     } catch {
-      downloaded = await File.downloadFileAsync(proxyUrl, targetFile, {
-        headers: authHeaders,
-        idempotent: true,
-      });
+      downloaded = await downloadFromProxy();
     }
   } else {
-    downloaded = await File.downloadFileAsync(proxyUrl, targetFile, {
-      headers: authHeaders,
-      idempotent: true,
-    });
+    downloaded = await downloadFromProxy();
   }
 
   const entry: SavedNativeAudioEntry = {

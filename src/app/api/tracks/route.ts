@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { MAX_TRACK_LIST_RESULTS, TRACK_LIST_SELECT } from "@/lib/api-selects";
 import { resolveTrackMetadata } from "@/lib/tracks/oembed";
 import { normalizeTrackTags, parseTrackUrl } from "@/lib/tracks/providers";
 
@@ -15,7 +16,7 @@ const createTrackSchema = z.object({
 
 export async function GET() {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const tracks = await prisma.favoriteTrack.findMany({
       where: { userId: user.id },
       orderBy: [
@@ -23,9 +24,11 @@ export async function GET() {
         { position: "asc" },
         { createdAt: "desc" },
       ],
+      take: MAX_TRACK_LIST_RESULTS,
+      select: TRACK_LIST_SELECT,
     });
 
-    return NextResponse.json({
+    return privateJson({
       tracks: tracks.map((track) => ({
         id: track.id,
         provider: track.provider,
@@ -43,7 +46,7 @@ export async function GET() {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/tracks] GET error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load favorite tracks" },
       { status: 500 }
     );
@@ -52,12 +55,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsedBody = createTrackSchema.safeParse(body);
 
     if (!parsedBody.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsedBody.error.issues[0]?.message ?? "Invalid payload" },
         { status: 400 }
       );
@@ -66,7 +69,7 @@ export async function POST(request: Request) {
     const { url, title, author, thumbnailUrl, tags } = parsedBody.data;
     const parsedUrl = parseTrackUrl(url);
     if (!parsedUrl) {
-      return NextResponse.json(
+      return privateJson(
         {
           error:
             "Unsupported URL. Paste a valid YouTube, SoundCloud, Google Drive, or direct audio (.mp3/.m4a) link.",
@@ -126,7 +129,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json(
+    return privateJson(
       {
         track: {
           id: saved.id,
@@ -147,7 +150,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/tracks] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save favorite track" },
       { status: 500 }
     );

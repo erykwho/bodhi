@@ -1,7 +1,12 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  DEFAULT_SESSION_PAGE_SIZE,
+  SESSION_LIST_SELECT,
+  parseSessionPageQuery,
+} from "@/lib/api-selects";
 
 const createSessionSchema = z.object({
   mode: z.enum(["TIMER", "TRACK", "BREATHING"]),
@@ -65,23 +70,54 @@ function serializeSession(session: {
   };
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   try {
-    const user = await requireUser();
-    const sessions = await prisma.meditationSession.findMany({
+    const user = await requireUserId();
+    const searchParams = request
+      ? new URL(request.url).searchParams
+      : new URLSearchParams();
+    const query = parseSessionPageQuery(searchParams);
+    if (!query.success) {
+      return privateJson(
+        { error: query.error.issues[0]?.message ?? "Invalid pagination query" },
+        { status: 400 }
+      );
+    }
+
+    const { limit, cursor } = query.data;
+    const pageSize = limit ?? DEFAULT_SESSION_PAGE_SIZE;
+
+    if (cursor) {
+      // Only accept cursors that belong to the caller (zero IDOR).
+      const ownedCursor = await prisma.meditationSession.findFirst({
+        where: { id: cursor, userId: user.id },
+        select: { id: true },
+      });
+      if (!ownedCursor) {
+        return privateJson({ error: "Invalid cursor" }, { status: 400 });
+      }
+    }
+
+    const rows = await prisma.meditationSession.findMany({
       where: { userId: user.id },
-      orderBy: { endedAt: "desc" },
-      take: 200,
+      orderBy: [{ endedAt: "desc" }, { id: "desc" }],
+      take: pageSize + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: SESSION_LIST_SELECT,
     });
 
-    return NextResponse.json({
+    const hasMore = rows.length > pageSize;
+    const sessions = hasMore ? rows.slice(0, pageSize) : rows;
+
+    return privateJson({
       sessions: sessions.map(serializeSession),
+      nextCursor: hasMore ? (sessions[sessions.length - 1]?.id ?? null) : null,
     });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions] GET error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load meditation history" },
       { status: 500 }
     );
@@ -90,12 +126,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = createSessionSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid session payload" },
         { status: 400 }
       );
@@ -140,7 +176,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json(
+    return privateJson(
       { session: serializeSession(created) },
       { status: 201 }
     );
@@ -148,7 +184,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/sessions] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save meditation session" },
       { status: 500 }
     );

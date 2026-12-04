@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseTimerPreferences } from "@/lib/timer/preferences";
 import {
@@ -31,21 +31,21 @@ function serializePreset(row: {
 
 export async function GET() {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const presets = await prisma.timerPreset.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: "asc" },
       take: MAX_TIMER_PRESETS,
     });
 
-    return NextResponse.json({
+    return privateJson({
       presets: presets.map(serializePreset),
     });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/presets] GET error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load timer presets" },
       { status: 500 }
     );
@@ -54,12 +54,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = createPresetSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid preset payload" },
         { status: 400 }
       );
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
 
     const name = sanitizePresetName(parsed.data.name);
     if (!name || name.length > MAX_PRESET_NAME_LENGTH) {
-      return NextResponse.json(
+      return privateJson(
         { error: "Preset name is invalid" },
         { status: 400 }
       );
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
       where: { userId: user.id },
     });
     if (count >= MAX_TIMER_PRESETS) {
-      return NextResponse.json(
+      return privateJson(
         { error: `Maximum of ${MAX_TIMER_PRESETS} saved presets reached` },
         { status: 400 }
       );
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json(
+    return privateJson(
       { preset: serializePreset(created) },
       { status: 201 }
     );
@@ -100,7 +100,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/presets] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to save timer preset" },
       { status: 500 }
     );

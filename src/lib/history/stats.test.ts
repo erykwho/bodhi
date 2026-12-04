@@ -4,6 +4,8 @@ import {
   computeCurrentStreak,
   computeHistoryStats,
   computeLongestStreak,
+  countDistinctSessionModes,
+  filterSessionsByMode,
   filterSessionsByPeriod,
   formatSessionDuration,
   formatTotalTime,
@@ -78,6 +80,42 @@ describe("meditation history stats", () => {
         longestStreakDays: 2,
       });
     });
+
+    it("computes multi-day streaks accurately across DST transitions, month/year boundaries, and invalid dates", () => {
+      // Spans spring-forward (Mar 8) and fall-back (Nov 1) DST boundaries plus year boundary
+      const now = new Date(2026, 2, 10, 12); // Mar 10, 2026
+      const sessions = [
+        // Current 4-day streak across US spring-forward DST weekend (Mar 7, 8, 9, 10)
+        { actualDurationSec: 300, endedAt: localIso(2026, 3, 10, 7) },
+        { actualDurationSec: 300, endedAt: localIso(2026, 3, 9, 22) },
+        { actualDurationSec: 300, endedAt: localIso(2026, 3, 8, 10) },
+        { actualDurationSec: 300, endedAt: localIso(2026, 3, 7, 18) },
+        // Duplicate on Mar 8 should not inflate streak
+        { actualDurationSec: 120, endedAt: localIso(2026, 3, 8, 21) },
+        // Older 5-day streak across Dec 29..Jan 2 year boundary
+        { actualDurationSec: 600, endedAt: localIso(2026, 1, 2, 8) },
+        { actualDurationSec: 600, endedAt: localIso(2026, 1, 1, 8) },
+        { actualDurationSec: 600, endedAt: localIso(2025, 12, 31, 23) },
+        { actualDurationSec: 600, endedAt: localIso(2025, 12, 30, 9) },
+        { actualDurationSec: 600, endedAt: localIso(2025, 12, 29, 9) },
+        // Fall-back DST transition in Nov 2025 (3-day run: Oct 31, Nov 1, Nov 2)
+        { actualDurationSec: 180, endedAt: localIso(2025, 11, 2, 8) },
+        { actualDurationSec: 180, endedAt: localIso(2025, 11, 1, 8) },
+        { actualDurationSec: 180, endedAt: localIso(2025, 10, 31, 8) },
+        // Invalid timestamp should not crash or count toward streaks
+        { actualDurationSec: 60, endedAt: "invalid-date" },
+      ];
+
+      const stats = computeHistoryStats(sessions, now);
+      expect(stats).toEqual({
+        totalSessions: sessions.length,
+        totalSeconds: 4920,
+        currentStreakDays: 4,
+        longestStreakDays: 5,
+      });
+      expect(computeCurrentStreak(sessions, now)).toBe(4);
+      expect(computeLongestStreak(sessions)).toBe(5);
+    });
   });
 
   describe("filterSessionsByPeriod", () => {
@@ -143,6 +181,32 @@ describe("meditation history stats", () => {
       expect(formatSessionDuration(630)).toBe("10m 30s");
       expect(formatSessionDuration(3600)).toBe("1 h");
       expect(formatSessionDuration(3900)).toBe("1 h 5m");
+    });
+  });
+
+  describe("filterSessionsByMode", () => {
+    const sessions = [
+      { id: "a", mode: "TIMER" as const },
+      { id: "b", mode: "TRACK" as const },
+      { id: "c", mode: "BREATHING" as const },
+      { id: "d", mode: "TIMER" as const },
+    ];
+
+    it("returns all sessions for 'all' and filters by mode otherwise", () => {
+      expect(filterSessionsByMode(sessions, "all")).toHaveLength(4);
+      expect(filterSessionsByMode(sessions, "TIMER").map((s) => s.id)).toEqual([
+        "a",
+        "d",
+      ]);
+      expect(filterSessionsByMode(sessions, "BREATHING").map((s) => s.id)).toEqual([
+        "c",
+      ]);
+    });
+
+    it("counts distinct modes", () => {
+      expect(countDistinctSessionModes([])).toBe(0);
+      expect(countDistinctSessionModes(sessions.slice(0, 1))).toBe(1);
+      expect(countDistinctSessionModes(sessions)).toBe(3);
     });
   });
 });

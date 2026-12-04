@@ -41,7 +41,10 @@ import {
 import { RetentionBreathing } from "@/components/retention-breathing";
 import { SoundPickerSheet } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import type { AmbientSoundId } from "@/lib/audio/sounds";
 import {
   clampBreathingDurationMinutes,
@@ -57,6 +60,7 @@ import {
   getBreathingPreferencesSnapshot,
   subscribeBreathingPreferences,
   updateBreathingPreferences,
+  updateBreathingPreferencesDebounced,
 } from "@/lib/breathing/preferences";
 import {
   BREATHING_PATTERN_IDS,
@@ -265,12 +269,17 @@ function RhythmicBreathingPractice({
   const segmentStartTimestampRef = useRef<number | null>(null);
   const accumulatedElapsedMsRef = useRef<number>(0);
   const lastPhaseStepRef = useRef<number>(-1);
+  const lastDiscreteKeyRef = useRef<string>("");
   const sessionStartedAtRef = useRef<string | null>(null);
   const audioRef = useRef<MeditationAudioEngine | null>(null);
+  const outerOrbRef = useRef<HTMLDivElement>(null);
+  const midOrbRef = useRef<HTMLDivElement>(null);
+  const innerOrbRef = useRef<HTMLDivElement>(null);
+  const arcCircleRef = useRef<SVGCircleElement>(null);
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
@@ -281,7 +290,9 @@ function RhythmicBreathingPractice({
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.stopBreathingCue(0.15);
+      audioRef.current?.stopPreview();
+      audioRef.current?.stopAmbient(0.25);
       audioRef.current = null;
     };
   }, []);
@@ -365,7 +376,32 @@ function RhythmicBreathingPractice({
         }
       }
 
-      setElapsedMs(liveElapsed);
+      // Drive smooth 60-120fps orb scale & progress arc directly on DOM refs
+      const nextOuter = 0.72 + snap.orbScale * 0.34;
+      const nextMid = 0.78 + snap.orbScale * 0.26;
+      const nextInner = 0.86 + snap.orbScale * 0.16;
+      const nextOffset = ARC_CIRCUMFERENCE * (1 - snap.phaseProgress);
+      if (outerOrbRef.current) {
+        outerOrbRef.current.style.transform = `scale(${nextOuter.toFixed(3)})`;
+      }
+      if (midOrbRef.current) {
+        midOrbRef.current.style.transform = `scale(${nextMid.toFixed(3)})`;
+      }
+      if (innerOrbRef.current) {
+        innerOrbRef.current.style.transform = `scale(${nextInner.toFixed(3)})`;
+      }
+      if (arcCircleRef.current) {
+        arcCircleRef.current.style.strokeDashoffset = String(nextOffset);
+      }
+
+      // Trigger React re-render only when discrete displayed text/phase changes (~1-2 Hz)
+      const remSec = Math.ceil(Math.max(0, totalDurationMs - liveElapsed) / 1000);
+      const discreteKey = `${snap.phaseStepIndex}:${snap.phaseCountdownSec}:${remSec}:${snap.completedCycles}`;
+      if (discreteKey !== lastDiscreteKeyRef.current) {
+        lastDiscreteKeyRef.current = discreteKey;
+        setElapsedMs(liveElapsed);
+      }
+
       frameId = window.requestAnimationFrame(tick);
     };
 
@@ -454,7 +490,7 @@ function RhythmicBreathingPractice({
 
   const handleAmbientVolumeChange = useCallback(
     (nextVolume: number) => {
-      updateBreathingPreferences({ ambientVolume: nextVolume });
+      updateBreathingPreferencesDebounced({ ambientVolume: nextVolume });
       setIsAmbientMuted(nextVolume === 0);
       if (previewingAmbientId || sessionPhase === "running") {
         audioRef.current?.setAmbientVolume(nextVolume);
@@ -794,6 +830,15 @@ function RhythmicBreathingPractice({
     ? `${m.breathing.cueModes[cueMode]} · ${m.breathing.hapticsShort}`
     : m.breathing.cueModes[cueMode];
 
+  const livePhaseAnnouncement =
+    sessionPhase === "running"
+      ? m.breathing.live[snapshot.phase]
+      : sessionPhase === "paused"
+        ? m.breathing.live.paused
+        : sessionPhase === "completed"
+          ? m.breathing.live.completed
+          : "";
+
   const isHoldPhase =
     snapshot.phase === "holdIn" || snapshot.phase === "holdOut";
   const outerScale = 0.72 + snapshot.orbScale * 0.34;
@@ -866,9 +911,9 @@ function RhythmicBreathingPractice({
                     key={id}
                     type="button"
                     onClick={() => handleSelectPattern(id)}
-                    className={`h-10 rounded-xl px-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    className={`h-10 min-w-0 truncate rounded-xl px-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-1.5 sm:text-xs ${
                       isSelected
-                        ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                         : "border border-black/6 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                     }`}
                   >
@@ -939,7 +984,7 @@ function RhythmicBreathingPractice({
             <button
               type="button"
               onClick={handleStart}
-              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99] dark:text-[#151917]"
+              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99]"
             >
               <Play className="h-4 w-4 fill-current" />
               {m.breathing.beginBreathing}
@@ -972,6 +1017,7 @@ function RhythmicBreathingPractice({
           {/* Layered Organic Breathing Orb */}
           <div className="relative flex h-64 w-64 items-center justify-center">
             <div
+              ref={outerOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${outerScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-60 w-60 rounded-full transition-colors duration-500 ${
@@ -981,6 +1027,7 @@ function RhythmicBreathingPractice({
               }`}
             />
             <div
+              ref={midOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${midScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-48 w-48 rounded-full transition-colors duration-500 ${
@@ -990,6 +1037,7 @@ function RhythmicBreathingPractice({
               }`}
             />
             <div
+              ref={innerOrbRef}
               aria-hidden="true"
               style={{ transform: `scale(${innerScale.toFixed(3)})` }}
               className={`pointer-events-none absolute h-40 w-40 rounded-full border transition-colors duration-500 ${
@@ -1016,6 +1064,7 @@ function RhythmicBreathingPractice({
                 className="text-black/6 dark:text-white/10"
               />
               <circle
+                ref={arcCircleRef}
                 cx={ARC_SIZE / 2}
                 cy={ARC_SIZE / 2}
                 r={ARC_RADIUS}
@@ -1124,7 +1173,7 @@ function RhythmicBreathingPractice({
                   <button
                     type="button"
                     onClick={handleResume}
-                    className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     {m.timer.resume}
@@ -1133,7 +1182,7 @@ function RhythmicBreathingPractice({
                   <button
                     type="button"
                     onClick={handlePause}
-                    className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                   >
                     <Pause className="h-4 w-4 fill-current" />
                     {m.timer.pause}
@@ -1186,7 +1235,7 @@ function RhythmicBreathingPractice({
                     setNoteInput(event.target.value);
                     setNoteSaved(false);
                   }}
-                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                  className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                 />
                 <div className="mt-2 flex items-center justify-between">
                   <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1196,7 +1245,7 @@ function RhythmicBreathingPractice({
                     type="button"
                     onClick={() => void handleSaveCompletedNote()}
                     disabled={isSavingNote || !noteInput.trim()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                   >
                     {isSavingNote ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1226,7 +1275,7 @@ function RhythmicBreathingPractice({
                 className={`flex h-11 items-center justify-center gap-2 rounded-2xl px-3 text-sm transition-colors ${
                   onContinueToMeditation
                     ? "border border-black/8 bg-[var(--surface)] font-medium text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
-                    : "bg-[var(--accent)] font-semibold text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    : "bg-[var(--accent)] font-semibold text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
                 }`}
               >
                 <Home className="h-4 w-4 shrink-0" />
@@ -1241,7 +1290,7 @@ function RhythmicBreathingPractice({
                   resetToIdle();
                   onContinueToMeditation();
                 }}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)]"
               >
                 <Play className="h-4 w-4 fill-current" />
                 {meditationOpenEnded
@@ -1287,6 +1336,9 @@ function RhythmicBreathingPractice({
         onChangeAmbientVolume={handleAmbientVolumeChange}
         onTogglePreviewAmbient={handleTogglePreviewAmbient}
       />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {livePhaseAnnouncement}
+      </div>
     </>
   );
 }

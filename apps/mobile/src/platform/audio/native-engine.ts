@@ -34,6 +34,9 @@ import {
   BREATH_AUDIO_ASSETS,
 } from "./assets";
 
+/** Grace window before suspending an idle AudioContext (longer than any bell tail). */
+const IDLE_SUSPEND_GRACE_MS = 30_000;
+
 interface ActiveAmbientNodes {
   sources: Array<AudioBufferSourceNode | OscillatorNode>;
   masterGain: GainNode;
@@ -85,7 +88,17 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   private isPreviewing = false;
   private sessionConfigured = false;
 
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private cancelIdleSuspend(): void {
+    if (this.idleSuspendTimer) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+  }
+
   private ensureContext(): AudioContext {
+    this.cancelIdleSuspend();
     if (this.ctx && (this.ctx.state as string) === "closed") {
       this.ctx = null;
       this.noiseBuffers.clear();
@@ -240,6 +253,55 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
         // Ignore
       }
       this.keepAliveGain = null;
+    }
+    this.suspendIfIdle();
+  }
+
+  /**
+   * Schedules suspension of the native AudioContext after a 30s grace window
+   * when no ambient, breath cue, keep-alive, preview, or scheduled bell strikes
+   * are active, avoiding idle DSP battery drain. Any new audio activity
+   * (via `ensureContext`) cancels the pending suspension, so one-shot closing
+   * bells always ring out fully.
+   */
+  public suspendIfIdle(): void {
+    this.cancelIdleSuspend();
+    if (!this.ctx) return;
+    this.idleSuspendTimer = setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (
+        !this.ctx ||
+        this.ctx.state !== "running" ||
+        this.keepAliveOsc !== null ||
+        this.ambientNodes !== null ||
+        this.activeBreath !== null ||
+        this.isPreviewing ||
+        this.strikeTimers.length > 0
+      ) {
+        return;
+      }
+      this.evictUnusedAmbientBuffers();
+      try {
+        void this.ctx.suspend();
+      } catch {
+        // Safe no-op if runtime does not support suspend
+      }
+    }, IDLE_SUSPEND_GRACE_MS);
+  }
+
+  /**
+   * Releases large decoded PCM ambient buffers that are not actively playing
+   * so switching soundscapes or ending a session frees native audio memory.
+   */
+  private evictUnusedAmbientBuffers(keepSoundId?: AmbientSoundId): void {
+    const keepKey = keepSoundId ? `ambient:${keepSoundId}` : null;
+    for (const key of this.decodedBuffers.keys()) {
+      if (key.startsWith("ambient:") && key !== keepKey) {
+        this.decodedBuffers.delete(key);
+      }
+    }
+    if (!keepSoundId) {
+      this.noiseBuffers.clear();
     }
   }
 
@@ -572,6 +634,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
     this.configureNativeAudioSession();
     const ctx = this.ensureContext();
     this.teardownAmbientImmediate();
+    this.evictUnusedAmbientBuffers(soundId);
 
     const token = ++this.ambientPlayToken;
     this.activeSoundId = soundId;
@@ -701,6 +764,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
       } catch {
         // Ignore
       }
+      this.suspendIfIdle();
     }, Math.ceil((fade + 0.08) * 1000));
   }
 
@@ -743,6 +807,7 @@ export class NativeMeditationAudioEngine implements MeditationAudioPort {
   }
 
   public dispose(): void {
+    this.cancelIdleSuspend();
     this.clearPreviewTimer();
     this.stopBellPreview();
     this.cancelBellStrikes();

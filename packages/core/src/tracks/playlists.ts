@@ -1,4 +1,4 @@
-import { isAudioStreamProvider } from "./providers";
+import { isAudioStreamProvider, isValidTrackProvider } from "./providers";
 import type {
   ExternalPlaylistProviderType,
   FavoriteTrackItem,
@@ -164,22 +164,47 @@ export function normalizePlaylistDescription(
   return cleaned || null;
 }
 
+export type TrackLookupSource =
+  | readonly FavoriteTrackItem[]
+  | ReadonlyMap<string, FavoriteTrackItem>;
+
+/**
+ * Indexes a track library by ID once so callers rendering multiple playlists
+ * can pass a ReadonlyMap into playlist helpers without rebuilding maps per card.
+ */
+export function indexTracksById(
+  allTracks: readonly FavoriteTrackItem[]
+): ReadonlyMap<string, FavoriteTrackItem> {
+  const byId = new Map<string, FavoriteTrackItem>();
+  for (const track of allTracks) {
+    byId.set(track.id, track);
+  }
+  return byId;
+}
+
+function isTrackMap(
+  source: TrackLookupSource
+): source is ReadonlyMap<string, FavoriteTrackItem> {
+  return !Array.isArray(source);
+}
+
+function isEmptyTrackSource(source: TrackLookupSource): boolean {
+  return isTrackMap(source) ? source.size === 0 : source.length === 0;
+}
+
 /**
  * Resolves a playlist's ordered track items against the user's track library,
  * strictly preserving the playlist's custom sequence.
  */
 export function resolvePlaylistTracks(
   playlist: Pick<TrackPlaylistItem, "trackIds">,
-  allTracks: readonly FavoriteTrackItem[]
+  allTracks: TrackLookupSource
 ): FavoriteTrackItem[] {
-  if (playlist.trackIds.length === 0 || allTracks.length === 0) {
+  if (playlist.trackIds.length === 0 || isEmptyTrackSource(allTracks)) {
     return [];
   }
 
-  const byId = new Map<string, FavoriteTrackItem>();
-  for (const track of allTracks) {
-    byId.set(track.id, track);
-  }
+  const byId = isTrackMap(allTracks) ? allTracks : indexTracksById(allTracks);
 
   const resolved: FavoriteTrackItem[] = [];
   const seen = new Set<string>();
@@ -211,7 +236,7 @@ function hasSavedAudio(
  */
 export function filterOfflinePlayablePlaylistTracks(
   playlist: Pick<TrackPlaylistItem, "trackIds">,
-  allTracks: readonly FavoriteTrackItem[],
+  allTracks: TrackLookupSource,
   savedAudio: ReadonlySet<string> | Record<string, unknown>
 ): FavoriteTrackItem[] {
   return resolvePlaylistTracks(playlist, allTracks).filter(
@@ -227,7 +252,7 @@ export function filterOfflinePlayablePlaylistTracks(
  */
 export function getEligibleOfflineDownloadTracks(
   playlist: Pick<TrackPlaylistItem, "trackIds">,
-  allTracks: readonly FavoriteTrackItem[],
+  allTracks: TrackLookupSource,
   savedAudio: ReadonlySet<string> | Record<string, unknown>
 ): FavoriteTrackItem[] {
   return resolvePlaylistTracks(playlist, allTracks).filter(
@@ -238,15 +263,21 @@ export function getEligibleOfflineDownloadTracks(
 }
 
 /**
- * Picks the first available thumbnail from a playlist's ordered tracks.
+ * Picks the first available thumbnail from a playlist's ordered tracks,
+ * short-circuiting as soon as a track with a thumbnailUrl is found.
  */
 export function getPlaylistCoverThumbnail(
   playlist: Pick<TrackPlaylistItem, "trackIds">,
-  allTracks: readonly FavoriteTrackItem[]
+  allTracks: TrackLookupSource
 ): string | null {
-  const tracks = resolvePlaylistTracks(playlist, allTracks);
-  for (const track of tracks) {
-    if (track.thumbnailUrl) {
+  if (playlist.trackIds.length === 0 || isEmptyTrackSource(allTracks)) {
+    return null;
+  }
+
+  const byId = isTrackMap(allTracks) ? allTracks : indexTracksById(allTracks);
+  for (const trackId of playlist.trackIds) {
+    const track = byId.get(trackId);
+    if (track?.thumbnailUrl) {
       return track.thumbnailUrl;
     }
   }
@@ -319,6 +350,68 @@ export function removeTrackFromPlaylists(
 export function parseGuidedAutoAdvancePreference(raw: unknown): boolean {
   if (raw === true || raw === "true") return true;
   return false;
+}
+
+/**
+ * Defensively parses cached favorite tracks from local storage (backward-compatible).
+ */
+export function parseCachedTracks(raw: unknown): FavoriteTrackItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: FavoriteTrackItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<FavoriteTrackItem>;
+    if (
+      typeof item.id !== "string" ||
+      item.id.trim().length === 0 ||
+      typeof item.title !== "string" ||
+      item.title.trim().length === 0 ||
+      typeof item.url !== "string" ||
+      item.url.trim().length === 0 ||
+      !isValidTrackProvider(item.provider) ||
+      typeof item.externalId !== "string" ||
+      item.externalId.trim().length === 0
+    ) {
+      continue;
+    }
+
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+
+    const tags = Array.isArray(item.tags)
+      ? item.tags.filter(
+          (tag): tag is string =>
+            typeof tag === "string" && tag.trim().length > 0
+        )
+      : [];
+
+    result.push({
+      id: item.id,
+      provider: item.provider,
+      url: item.url,
+      externalId: item.externalId,
+      title: item.title,
+      author:
+        typeof item.author === "string" && item.author.trim().length > 0
+          ? item.author
+          : null,
+      thumbnailUrl:
+        typeof item.thumbnailUrl === "string" &&
+        item.thumbnailUrl.trim().length > 0
+          ? item.thumbnailUrl
+          : null,
+      tags,
+      isFavorite: Boolean(item.isFavorite),
+      createdAt:
+        typeof item.createdAt === "string" && item.createdAt.trim().length > 0
+          ? item.createdAt
+          : new Date(0).toISOString(),
+    });
+  }
+
+  return result;
 }
 
 /**

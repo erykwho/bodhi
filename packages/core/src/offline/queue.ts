@@ -1,7 +1,9 @@
 import type {
   MeditationSessionItem,
   SaveSessionPayload,
+  SessionModeType,
 } from "../history/types";
+import { isValidTrackProvider } from "../tracks/providers";
 import type { KeyValueStorage } from "./storage";
 
 export const PENDING_SESSION_PREFIX = "pending-";
@@ -93,19 +95,184 @@ export function mergeSessionsWithPending(
     }
   }
 
-  return Array.from(byId.values()).sort(
-    (a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime()
+  const entries: Array<{ session: MeditationSessionItem; endedAtMs: number }> =
+    [];
+  for (const session of byId.values()) {
+    entries.push({ session, endedAtMs: Date.parse(session.endedAt) });
+  }
+
+  entries.sort((a, b) => b.endedAtMs - a.endedAtMs);
+  return entries.map((entry) => entry.session);
+}
+
+function isValidSessionMode(value: unknown): value is SessionModeType {
+  return value === "TIMER" || value === "TRACK" || value === "BREATHING";
+}
+
+function isValidIsoTimestamp(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    Number.isFinite(Date.parse(value))
   );
+}
+
+/**
+ * Defensively parses cached or pending MeditationSessionItem arrays from storage,
+ * dropping malformed entries and normalizing optional/nullable fields.
+ */
+export function parseCachedSessions(raw: unknown): MeditationSessionItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: MeditationSessionItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<MeditationSessionItem>;
+
+    if (
+      typeof item.id !== "string" ||
+      item.id.trim().length === 0 ||
+      !isValidSessionMode(item.mode) ||
+      typeof item.actualDurationSec !== "number" ||
+      !Number.isFinite(item.actualDurationSec) ||
+      item.actualDurationSec < 0 ||
+      !isValidIsoTimestamp(item.startedAt) ||
+      !isValidIsoTimestamp(item.endedAt)
+    ) {
+      continue;
+    }
+
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+
+    const plannedDurationSec =
+      typeof item.plannedDurationSec === "number" &&
+      Number.isFinite(item.plannedDurationSec) &&
+      item.plannedDurationSec >= 0
+        ? item.plannedDurationSec
+        : null;
+
+    result.push({
+      id: item.id,
+      mode: item.mode,
+      trackId:
+        typeof item.trackId === "string" && item.trackId.trim().length > 0
+          ? item.trackId
+          : null,
+      trackTitle:
+        typeof item.trackTitle === "string" && item.trackTitle.trim().length > 0
+          ? item.trackTitle
+          : null,
+      trackProvider: isValidTrackProvider(item.trackProvider)
+        ? item.trackProvider
+        : null,
+      breathingPattern:
+        typeof item.breathingPattern === "string" &&
+        item.breathingPattern.trim().length > 0
+          ? item.breathingPattern
+          : null,
+      plannedDurationSec,
+      actualDurationSec: item.actualDurationSec,
+      completed: Boolean(item.completed),
+      note:
+        typeof item.note === "string" && item.note.trim().length > 0
+          ? item.note
+          : null,
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+      ...(typeof item.pendingSync === "boolean"
+        ? { pendingSync: item.pendingSync }
+        : {}),
+    });
+  }
+
+  return result;
 }
 
 function safeParseArray(raw: string | null): MeditationSessionItem[] {
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MeditationSessionItem[]) : [];
+    return parseCachedSessions(JSON.parse(raw));
   } catch {
     return [];
   }
+}
+
+export interface DrainPendingSessionsOptions {
+  queue: Pick<
+    OfflineSessionQueue,
+    "readPendingSessions" | "removePendingSession"
+  >;
+  userId: string;
+  shouldContinue: () => boolean;
+  syncSession: (
+    payload: SaveSessionPayload,
+    pendingItem: MeditationSessionItem
+  ) => Promise<MeditationSessionItem | null>;
+  onItemSynced: (
+    pendingItem: MeditationSessionItem,
+    synced: MeditationSessionItem,
+    remainingPending: MeditationSessionItem[]
+  ) => void;
+}
+
+export interface DrainPendingSessionsResult {
+  syncedCount: number;
+  failedIds: string[];
+}
+
+/**
+ * Drains all locally queued pending sessions for `userId` in chronological
+ * order (oldest first). Re-reads storage on each iteration so items added
+ * mid-flush are also drained, while tracking `failedIds` per pass so a
+ * permanently failing item never spins infinitely.
+ */
+export async function drainPendingSessionQueue({
+  queue,
+  userId,
+  shouldContinue,
+  syncSession,
+  onItemSynced,
+}: DrainPendingSessionsOptions): Promise<DrainPendingSessionsResult> {
+  const failedIds = new Set<string>();
+  let syncedCount = 0;
+
+  while (shouldContinue()) {
+    const pendingList = queue.readPendingSessions(userId);
+    // Sync oldest first to preserve chronological order
+    const nextItem = [...pendingList]
+      .reverse()
+      .find((item) => !failedIds.has(item.id));
+
+    if (!nextItem) break;
+
+    let synced: MeditationSessionItem | null = null;
+    try {
+      synced = await syncSession(pendingSessionToPayload(nextItem), nextItem);
+    } catch {
+      failedIds.add(nextItem.id);
+      break;
+    }
+
+    if (!synced || isPendingSessionId(synced.id)) {
+      failedIds.add(nextItem.id);
+      if (!shouldContinue()) break;
+      continue;
+    }
+
+    queue.removePendingSession(userId, nextItem.id);
+    syncedCount += 1;
+
+    if (shouldContinue()) {
+      onItemSynced(nextItem, synced, queue.readPendingSessions(userId));
+    }
+  }
+
+  return {
+    syncedCount,
+    failedIds: Array.from(failedIds),
+  };
 }
 
 export interface OfflineSessionQueue {

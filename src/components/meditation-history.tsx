@@ -30,10 +30,14 @@ import {
 } from "@/lib/history/export";
 import {
   computeHistoryStats,
+  countDistinctSessionModes,
+  filterSessionsByMode,
   filterSessionsByPeriod,
   formatSessionDuration,
+  HISTORY_MODE_FILTERS,
   formatTotalTime,
   toLocalDateKey,
+  type HistoryModeFilter,
   type HistoryPeriod,
 } from "@/lib/history/stats";
 import type { MeditationSessionItem } from "@/lib/history/types";
@@ -57,15 +61,15 @@ interface MeditationHistoryProps {
   onSessionDeleted: (id: string) => void;
 }
 
-function formatSessionTimestamp(iso: string, intlTag: string): string {
+const HISTORY_PAGE_SIZE = 30;
+
+function formatSessionTimestamp(
+  iso: string,
+  formatter: Intl.DateTimeFormat
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(intlTag, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return formatter.format(date);
 }
 
 export function MeditationHistory({
@@ -79,7 +83,9 @@ export function MeditationHistory({
 }: MeditationHistoryProps) {
   const { intlTag, m } = useI18n();
   const [period, setPeriod] = useState<HistoryPeriod>("all");
+  const [modeFilter, setModeFilter] = useState<HistoryModeFilter>("all");
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(HISTORY_PAGE_SIZE);
 
   // Manual session log form state
   const [isLoggingManual, setIsLoggingManual] = useState<boolean>(false);
@@ -98,9 +104,23 @@ export function MeditationHistory({
   const [noteDraft, setNoteDraft] = useState<string>("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<
+    string | null
+  >(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const userId = user?.id ?? null;
+
+  const timestampFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(intlTag, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    [intlTag]
+  );
 
   // All-time stats for streaks; period-filtered sessions for Total, Sessions, and list
   const allTimeStats = useMemo(() => computeHistoryStats(sessions), [sessions]);
@@ -108,12 +128,8 @@ export function MeditationHistory({
     () => filterSessionsByPeriod(sessions, period),
     [period, sessions]
   );
-  const periodStats = useMemo(
-    () => computeHistoryStats(periodSessions),
-    [periodSessions]
-  );
 
-  const displayedSessions = useMemo(() => {
+  const rangeSessions = useMemo(() => {
     if (selectedDateKey) {
       return sessions.filter((s) => {
         const parsed = new Date(s.endedAt);
@@ -125,6 +141,33 @@ export function MeditationHistory({
     }
     return periodSessions;
   }, [periodSessions, selectedDateKey, sessions]);
+
+  const showModeFilter = useMemo(
+    () => countDistinctSessionModes(sessions) > 1,
+    [sessions]
+  );
+  const effectiveModeFilter: HistoryModeFilter = showModeFilter
+    ? modeFilter
+    : "all";
+
+  const displayedSessions = useMemo(
+    () => filterSessionsByMode(rangeSessions, effectiveModeFilter),
+    [effectiveModeFilter, rangeSessions]
+  );
+
+  const displayedTotalSeconds = useMemo(
+    () =>
+      displayedSessions.reduce(
+        (sum, s) => sum + Math.max(0, s.actualDurationSec),
+        0
+      ),
+    [displayedSessions]
+  );
+
+  const visibleSessions = useMemo(
+    () => displayedSessions.slice(0, visibleCount),
+    [displayedSessions, visibleCount]
+  );
 
   const startEditingNote = useCallback((session: MeditationSessionItem) => {
     setEditingId(session.id);
@@ -284,6 +327,7 @@ export function MeditationHistory({
           removePendingSession(userId, id);
         }
         onSessionDeleted(id);
+        setConfirmDeleteSessionId((prev) => (prev === id ? null : prev));
         setDeletingId(null);
         return;
       }
@@ -300,6 +344,7 @@ export function MeditationHistory({
         }
 
         onSessionDeleted(id);
+        setConfirmDeleteSessionId((prev) => (prev === id ? null : prev));
       } catch {
         setErrorMessage(m.history.errDeleteSession);
       } finally {
@@ -329,7 +374,7 @@ export function MeditationHistory({
               <button
                 type="submit"
                 disabled={!isOnline}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
               >
                 <LogIn className="h-4 w-4" />
                 {isOnline
@@ -351,7 +396,11 @@ export function MeditationHistory({
     <section className="flex flex-1 flex-col gap-3.5 py-1">
       {/* Single-row Period Filter & Manual Log / Export Actions */}
       <div className="flex items-center justify-between gap-2">
-        <div className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5">
+        <div
+          role="tablist"
+          aria-label={m.history.periodFilterAria}
+          className="grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--surface-muted)] p-0.5"
+        >
           {PERIOD_IDS.map((periodId) => {
             const isActive = period === periodId && !selectedDateKey;
             const label = periodId === "all" ? m.common.all : periodId;
@@ -359,6 +408,8 @@ export function MeditationHistory({
               <button
                 key={periodId}
                 type="button"
+                role="tab"
+                aria-selected={period === periodId}
                 onClick={() => {
                   setSelectedDateKey(null);
                   setPeriod(periodId);
@@ -382,7 +433,7 @@ export function MeditationHistory({
               setShowExportMenu(false);
               setIsLoggingManual((prev) => !prev);
             }}
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] whitespace-nowrap transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] whitespace-nowrap transition-colors hover:bg-[var(--accent-strong)]"
           >
             {isLoggingManual ? (
               <>
@@ -457,7 +508,7 @@ export function MeditationHistory({
                 max={toLocalDateKey(new Date())}
                 value={manualDate}
                 onChange={(event) => setManualDate(event.target.value)}
-                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none focus:border-[var(--accent)] dark:border-white/12"
               />
             </label>
 
@@ -470,7 +521,7 @@ export function MeditationHistory({
                 max={MAX_DURATION_MINUTES}
                 value={manualMinutes}
                 onChange={(event) => setManualMinutes(event.target.value)}
-                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] tabular-nums outline-none focus:border-[var(--accent)] dark:border-white/12"
+                className="h-9 rounded-xl border border-black/10 bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] tabular-nums outline-none focus:border-[var(--accent)] dark:border-white/12"
               />
             </label>
           </div>
@@ -481,13 +532,13 @@ export function MeditationHistory({
             placeholder={m.timer.optionalNotePlaceholder}
             value={manualNote}
             onChange={(event) => setManualNote(event.target.value)}
-            className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+            className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
           />
 
           <button
             type="submit"
             disabled={isSavingManual}
-            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50 dark:text-[#151917]"
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50"
           >
             {isSavingManual ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -499,6 +550,46 @@ export function MeditationHistory({
         </form>
       )}
 
+      {/* Practice Mode Filter (All | Timer | Guided | Breathe) */}
+      {showModeFilter && (
+        <div
+          role="tablist"
+          aria-label={m.history.modeFilterAria}
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {HISTORY_MODE_FILTERS.map((modeId) => {
+            const isActive = effectiveModeFilter === modeId;
+            const label =
+              modeId === "all"
+                ? m.history.modeAll
+                : modeId === "TIMER"
+                  ? m.history.modeTimer
+                  : modeId === "TRACK"
+                    ? m.history.modeGuided
+                    : m.history.modeBreathing;
+            return (
+              <button
+                key={modeId}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setModeFilter(modeId);
+                  setVisibleCount(HISTORY_PAGE_SIZE);
+                }}
+                className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isActive
+                    ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                    : "border border-black/6 bg-[var(--surface)] text-[var(--foreground-muted)] hover:text-[var(--foreground)] dark:border-white/10"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Compact 3-Column KPI Strip */}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl border border-black/6 bg-[var(--surface)] px-3 py-3 text-center shadow-xs dark:border-white/10">
@@ -507,7 +598,7 @@ export function MeditationHistory({
             <span>{m.history.total}</span>
           </div>
           <p className="mt-1 text-base font-semibold tracking-tight text-[var(--foreground)] tabular-nums">
-            {formatTotalTime(periodStats.totalSeconds)}
+            {formatTotalTime(displayedTotalSeconds)}
           </p>
         </div>
 
@@ -537,7 +628,7 @@ export function MeditationHistory({
             <span>{m.history.sessions}</span>
           </div>
           <p className="mt-1 text-base font-semibold tracking-tight text-[var(--foreground)] tabular-nums">
-            {periodStats.totalSessions}
+            {displayedSessions.length}
           </p>
         </div>
       </div>
@@ -546,7 +637,10 @@ export function MeditationHistory({
       <HistoryCalendar
         sessions={sessions}
         selectedDateKey={selectedDateKey}
-        onSelectDateKey={setSelectedDateKey}
+        onSelectDateKey={(key) => {
+          setSelectedDateKey(key);
+          setVisibleCount(HISTORY_PAGE_SIZE);
+        }}
       />
 
       {errorMessage && (
@@ -572,7 +666,7 @@ export function MeditationHistory({
         </div>
       ) : (
         <ul className="flex flex-col gap-2.5">
-          {displayedSessions.map((session) => {
+          {visibleSessions.map((session) => {
             const isEditing = editingId === session.id;
             const isPending = Boolean(
               session.pendingSync || isPendingSessionId(session.id)
@@ -616,7 +710,10 @@ export function MeditationHistory({
                         </span>
                         <span>·</span>
                         <span>
-                          {formatSessionTimestamp(session.endedAt, intlTag)}
+                          {formatSessionTimestamp(
+                            session.endedAt,
+                            timestampFormatter
+                          )}
                         </span>
                         {!session.completed && (
                           <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--warm-amber)]">
@@ -636,9 +733,11 @@ export function MeditationHistory({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        isEditing ? cancelEditing() : startEditingNote(session)
-                      }
+                      onClick={() => {
+                        setConfirmDeleteSessionId(null);
+                        if (isEditing) cancelEditing();
+                        else startEditingNote(session);
+                      }}
                       disabled={!canMutate}
                       title={canMutate ? undefined : m.history.reconnectToEdit}
                       aria-label={
@@ -657,7 +756,12 @@ export function MeditationHistory({
 
                     <button
                       type="button"
-                      onClick={() => void handleDeleteSession(session.id)}
+                      onClick={() => {
+                        if (isEditing) cancelEditing();
+                        setConfirmDeleteSessionId((prev) =>
+                          prev === session.id ? null : session.id
+                        );
+                      }}
                       disabled={deletingId === session.id || !canMutate}
                       title={
                         canMutate ? undefined : m.history.reconnectToDelete
@@ -673,6 +777,35 @@ export function MeditationHistory({
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Delete Session Confirmation */}
+                {confirmDeleteSessionId === session.id && (
+                  <div className="mt-2.5 flex flex-col gap-2.5 rounded-xl border border-red-500/25 bg-red-500/8 p-3">
+                    <p className="text-xs leading-relaxed text-[var(--foreground)]">
+                      {m.history.deleteSessionConfirm}
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSessionId(null)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                      >
+                        {m.common.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === session.id}
+                        onClick={() => void handleDeleteSession(session.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {deletingId === session.id && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        {m.common.delete}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Existing note */}
                 {!isEditing && session.note && (
@@ -690,7 +823,7 @@ export function MeditationHistory({
                       placeholder={m.history.reflectionPlaceholder}
                       value={noteDraft}
                       onChange={(event) => setNoteDraft(event.target.value)}
-                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                     />
                     <div className="flex justify-end gap-2">
                       <button
@@ -704,7 +837,7 @@ export function MeditationHistory({
                         type="button"
                         onClick={() => void handleSaveNote(session.id)}
                         disabled={savingId === session.id}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-50 dark:text-[#151917]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-50"
                       >
                         {savingId === session.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -720,6 +853,16 @@ export function MeditationHistory({
             );
           })}
         </ul>
+      )}
+      {displayedSessions.length > visibleCount && (
+        <button
+          type="button"
+          onClick={() => setVisibleCount((prev) => prev + HISTORY_PAGE_SIZE)}
+          className="mx-auto inline-flex min-h-11 items-center justify-center rounded-full border border-black/8 bg-[var(--surface)] px-5 text-xs font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)] dark:border-white/12"
+        >
+          +{Math.min(HISTORY_PAGE_SIZE, displayedSessions.length - visibleCount)}{" "}
+          / {displayedSessions.length}
+        </button>
       )}
     </section>
   );

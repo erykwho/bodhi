@@ -27,7 +27,34 @@ export function loadBreathingPreferences(): BreathingPreferences {
   }
 }
 
+export const BREATHING_PREFERENCES_SAVE_DEBOUNCE_MS = 150;
+
+let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPrefsToSave: BreathingPreferences | null = null;
+let boundPagehideWindow: Window | null = null;
+
+function cancelPendingBreathingPreferencesSave(): void {
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+    pendingSaveTimer = null;
+  }
+  pendingPrefsToSave = null;
+}
+
+function ensurePagehideFlushListener(): void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function" ||
+    boundPagehideWindow === window
+  ) {
+    return;
+  }
+  window.addEventListener("pagehide", flushPendingBreathingPreferences);
+  boundPagehideWindow = window;
+}
+
 export function saveBreathingPreferences(prefs: BreathingPreferences): void {
+  cancelPendingBreathingPreferencesSave();
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(
@@ -37,6 +64,29 @@ export function saveBreathingPreferences(prefs: BreathingPreferences): void {
   } catch {
     // Ignore storage quota or private-browsing errors
   }
+}
+
+export function flushPendingBreathingPreferences(): void {
+  const pending = pendingPrefsToSave;
+  cancelPendingBreathingPreferencesSave();
+  if (pending) {
+    saveBreathingPreferences(pending);
+  }
+}
+
+export function scheduleSaveBreathingPreferences(
+  prefs: BreathingPreferences,
+  delayMs: number = BREATHING_PREFERENCES_SAVE_DEBOUNCE_MS
+): void {
+  if (typeof window === "undefined") return;
+  ensurePagehideFlushListener();
+  pendingPrefsToSave = prefs;
+  if (pendingSaveTimer !== null) {
+    clearTimeout(pendingSaveTimer);
+  }
+  pendingSaveTimer = setTimeout(() => {
+    flushPendingBreathingPreferences();
+  }, delayMs);
 }
 
 let cachedClientSnapshot: BreathingPreferences | null = null;
@@ -75,6 +125,7 @@ export function subscribeBreathingPreferences(
 
   const handleStorage = (event: StorageEvent) => {
     if (event.key === BREATHING_PREFERENCES_STORAGE_KEY) {
+      cancelPendingBreathingPreferencesSave();
       cachedClientSnapshot = loadBreathingPreferences();
       notifyListeners();
     }
@@ -94,6 +145,18 @@ export function updateBreathingPreferences(
   const next = parseBreathingPreferences({ ...current, ...patch });
   cachedClientSnapshot = next;
   saveBreathingPreferences(next);
+  notifyListeners();
+  return next;
+}
+
+export function updateBreathingPreferencesDebounced(
+  patch: Partial<BreathingPreferences>,
+  delayMs: number = BREATHING_PREFERENCES_SAVE_DEBOUNCE_MS
+): BreathingPreferences {
+  const current = getBreathingPreferencesSnapshot();
+  const next = parseBreathingPreferences({ ...current, ...patch });
+  cachedClientSnapshot = next;
+  scheduleSaveBreathingPreferences(next, delayMs);
   notifyListeners();
   return next;
 }

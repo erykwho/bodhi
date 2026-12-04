@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { authErrorResponse, requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  DEFAULT_SESSION_PAGE_SIZE,
+  MAX_TRACK_LIST_RESULTS,
+  SESSION_LIST_SELECT,
+  TRACK_LIST_SELECT,
+} from "@/lib/api-selects";
 import { parseTimerPreferences } from "@/lib/timer/preferences";
 import { MAX_TIMER_PRESETS } from "@/lib/timer/presets";
 
@@ -22,6 +28,8 @@ export async function GET() {
             { position: "asc" },
             { createdAt: "desc" },
           ],
+          take: MAX_TRACK_LIST_RESULTS,
+          select: TRACK_LIST_SELECT,
         }),
         prisma.trackPlaylist.findMany({
           where: { userId: user.id },
@@ -30,8 +38,9 @@ export async function GET() {
         }),
         prisma.meditationSession.findMany({
           where: { userId: user.id },
-          orderBy: { endedAt: "desc" },
-          take: 200,
+          orderBy: [{ endedAt: "desc" }, { id: "desc" }],
+          take: DEFAULT_SESSION_PAGE_SIZE,
+          select: SESSION_LIST_SELECT,
         }),
         prisma.timerPreset.findMany({
           where: { userId: user.id },

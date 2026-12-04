@@ -11,9 +11,17 @@ export function LanguageSwitcher() {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingFocusIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
+
+    const targetIndex =
+      pendingFocusIndexRef.current ??
+      Math.max(0, SUPPORTED_LOCALES.indexOf(locale));
+    pendingFocusIndexRef.current = null;
+    menuItemRefs.current[targetIndex]?.focus();
 
     const handlePointerDown = (event: PointerEvent) => {
       if (
@@ -26,6 +34,7 @@ export function LanguageSwitcher() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         setOpen(false);
         buttonRef.current?.focus();
       }
@@ -37,11 +46,52 @@ export function LanguageSwitcher() {
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open]);
+  }, [locale, open]);
 
   const handleSelect = (next: Locale) => {
     setLocale(next);
     setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      pendingFocusIndexRef.current = 0;
+      setOpen(true);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      pendingFocusIndexRef.current = SUPPORTED_LOCALES.length - 1;
+      setOpen(true);
+    }
+  };
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const count = SUPPORTED_LOCALES.length;
+
+    const activeIndex = menuItemRefs.current.findIndex(
+      (el) => el === document.activeElement
+    );
+    const currentIndex =
+      activeIndex >= 0
+        ? activeIndex
+        : Math.max(0, SUPPORTED_LOCALES.indexOf(locale));
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      menuItemRefs.current[(currentIndex + 1) % count]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      menuItemRefs.current[(currentIndex - 1 + count) % count]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      menuItemRefs.current[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      menuItemRefs.current[count - 1]?.focus();
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
   };
 
   return (
@@ -50,6 +100,7 @@ export function LanguageSwitcher() {
         ref={buttonRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
+        onKeyDown={handleTriggerKeyDown}
         aria-label={m.common.switchLanguage}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -64,15 +115,19 @@ export function LanguageSwitcher() {
         <div
           role="menu"
           aria-label={m.common.switchLanguage}
+          onKeyDown={handleMenuKeyDown}
           className="absolute top-full right-0 z-40 mt-2 w-40 rounded-2xl border border-black/8 bg-[var(--surface)] p-1.5 shadow-lg dark:border-white/12"
         >
-          {SUPPORTED_LOCALES.map((code) => {
+          {SUPPORTED_LOCALES.map((code, index) => {
             const meta = LOCALE_META[code];
             const isActive = code === locale;
 
             return (
               <button
                 key={code}
+                ref={(el) => {
+                  menuItemRefs.current[index] = el;
+                }}
                 type="button"
                 role="menuitemradio"
                 aria-checked={isActive}

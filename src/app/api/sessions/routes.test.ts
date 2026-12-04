@@ -10,6 +10,7 @@ const { requireUserMock, prismaMock } = vi.hoisted(() => ({
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      deleteMany: vi.fn(),
     },
     favoriteTrack: {
       findFirst: vi.fn(),
@@ -19,6 +20,7 @@ const { requireUserMock, prismaMock } = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireUser: requireUserMock,
+  requireUserId: requireUserMock,
   authErrorResponse: (err: unknown) => {
     if (err instanceof Error && err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -32,6 +34,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { GET, POST } from "@/app/api/sessions/route";
+import { SESSION_LIST_SELECT } from "@/lib/api-selects";
 import { DELETE, PATCH } from "@/app/api/sessions/[id]/route";
 
 const USER_A = { id: "user-a", email: "a@example.com" };
@@ -101,9 +104,72 @@ describe("API /api/sessions/**", () => {
       expect(res.status).toBe(200);
       expect(prismaMock.meditationSession.findMany).toHaveBeenCalledWith({
         where: { userId: USER_A.id },
-        orderBy: { endedAt: "desc" },
-        take: 200,
+        orderBy: [{ endedAt: "desc" }, { id: "desc" }],
+        take: 201,
+        select: SESSION_LIST_SELECT,
       });
+      const data = (await res.json()) as { nextCursor: string | null };
+      expect(data.nextCursor).toBeNull();
+    });
+
+    it("paginates with an owned cursor and returns nextCursor", async () => {
+      const row = (id: string) => ({
+        id,
+        mode: "TIMER" as const,
+        trackId: null,
+        trackTitle: null,
+        trackProvider: null,
+        breathingPattern: null,
+        plannedDurationSec: 600,
+        actualDurationSec: 600,
+        completed: true,
+        note: null,
+        startedAt: new Date("2026-01-01T10:00:00Z"),
+        endedAt: new Date("2026-01-01T10:10:00Z"),
+      });
+      prismaMock.meditationSession.findFirst.mockResolvedValue({ id: "s0" });
+      prismaMock.meditationSession.findMany.mockResolvedValue([
+        row("s1"),
+        row("s2"),
+        row("s3"),
+      ]);
+
+      const res = await GET(
+        new Request("http://localhost/api/sessions?limit=2&cursor=s0")
+      );
+      expect(res.status).toBe(200);
+      expect(prismaMock.meditationSession.findFirst).toHaveBeenCalledWith({
+        where: { id: "s0", userId: USER_A.id },
+        select: { id: true },
+      });
+      expect(prismaMock.meditationSession.findMany).toHaveBeenCalledWith({
+        where: { userId: USER_A.id },
+        orderBy: [{ endedAt: "desc" }, { id: "desc" }],
+        take: 3,
+        cursor: { id: "s0" },
+        skip: 1,
+        select: SESSION_LIST_SELECT,
+      });
+      const data = (await res.json()) as {
+        sessions: Array<{ id: string }>;
+        nextCursor: string | null;
+      };
+      expect(data.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+      expect(data.nextCursor).toBe("s2");
+    });
+
+    it("rejects foreign cursors and invalid limits with 400", async () => {
+      prismaMock.meditationSession.findFirst.mockResolvedValue(null);
+      const foreign = await GET(
+        new Request("http://localhost/api/sessions?cursor=foreign")
+      );
+      expect(foreign.status).toBe(400);
+
+      const tooLarge = await GET(
+        new Request("http://localhost/api/sessions?limit=9999")
+      );
+      expect(tooLarge.status).toBe(400);
+      expect(prismaMock.meditationSession.findMany).not.toHaveBeenCalled();
     });
 
     it("rejects invalid payloads with 400", async () => {
@@ -233,12 +299,13 @@ describe("API /api/sessions/**", () => {
       expect(res.status).toBe(404);
       expect(prismaMock.meditationSession.findFirst).toHaveBeenCalledWith({
         where: { id: "other-s", userId: USER_A.id },
+        select: { id: true },
       });
       expect(prismaMock.meditationSession.update).not.toHaveBeenCalled();
     });
 
     it("returns 404 on DELETE when session belongs to another user", async () => {
-      prismaMock.meditationSession.findFirst.mockResolvedValue(null);
+      prismaMock.meditationSession.deleteMany.mockResolvedValue({ count: 0 });
 
       const res = await DELETE(
         new Request("http://localhost/api/sessions/other-s", {
@@ -248,10 +315,22 @@ describe("API /api/sessions/**", () => {
       );
 
       expect(res.status).toBe(404);
-      expect(prismaMock.meditationSession.findFirst).toHaveBeenCalledWith({
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(prismaMock.meditationSession.deleteMany).toHaveBeenCalledWith({
         where: { id: "other-s", userId: USER_A.id },
       });
-      expect(prismaMock.meditationSession.delete).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 on malformed JSON body instead of 500", async () => {
+      const res = await POST(
+        new Request("http://localhost/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{not-json",
+        })
+      );
+      expect(res.status).toBe(400);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     });
   });
 });

@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function PrivacyPolicyPage() {
   return (
     <main className="mx-auto min-h-dvh w-full max-w-2xl px-6 py-10 text-[var(--foreground)]">
-      <header className="mb-8 flex items-center justify-between">
+      <header className="mb-8 flex items-center justify-between gap-3">
         <Link
           href="/"
           className="inline-flex items-center gap-2.5 text-lg font-semibold tracking-tight"
@@ -19,12 +19,20 @@ export default function PrivacyPolicyPage() {
           <BodhiLogo className="h-7 w-7" />
           <span>Bodhi</span>
         </Link>
-        <Link
-          href="/support"
-          className="text-sm font-medium text-[var(--accent)] hover:underline"
-        >
-          Support
-        </Link>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/support"
+            className="text-sm font-medium text-[var(--foreground-muted)] transition-colors hover:text-[var(--foreground)]"
+          >
+            Support
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex h-8 items-center rounded-full border border-black/8 bg-[var(--surface)] px-3 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/12"
+          >
+            &larr; Back to Bodhi
+          </Link>
+        </div>
       </header>
 
       <article className="space-y-6 rounded-3xl border border-black/6 bg-[var(--surface)] p-6 shadow-2xs sm:p-8 dark:border-white/10">
@@ -33,7 +41,7 @@ export default function PrivacyPolicyPage() {
             Privacy Policy
           </h1>
           <p className="mt-1 text-xs text-[var(--foreground-muted)]">
-            Last updated: November 24, 2026
+            Last updated: December 4, 2026
           </p>
         </div>
 
@@ -55,23 +63,26 @@ export default function PrivacyPolicyPage() {
           </h2>
           <p>
             If you choose to sign in with Google or Apple to sync your history,
-            presets, and guided meditation links across devices, Bodhi stores
-            only your account identifier, email address, display name, profile
-            image (if provided), saved track links, timer presets, and
-            meditation session logs in a PostgreSQL database isolated strictly
-            to your account.
+            presets, playlists, and guided meditation links across devices,
+            Bodhi stores only your account identifier, email address, display
+            name, profile image (if provided), saved track links, playlists,
+            timer presets, and meditation session logs in a PostgreSQL database
+            isolated strictly to your account.
           </p>
         </section>
 
         <section className="space-y-2 text-sm leading-relaxed text-[var(--foreground-muted)]">
           <h2 className="text-base font-semibold text-[var(--foreground)]">
-            3. Optional Health Integrations (iOS &amp; Android)
+            3. Health Integrations (iOS &amp; Android)
           </h2>
           <p>
-            On native mobile apps, if you explicitly opt in to Apple Health
-            (Mindful Minutes) or Android Health Connect, Bodhi writes completed
-            session durations to your device&apos;s health store. Bodhi never
-            sells, shares, or uses health data for advertising or analytics.
+            Apple Health (Mindful Minutes) and Android Health Connect
+            integrations are not currently active and are planned for a future
+            release. Bodhi does not currently read any health data from or write
+            any health data to Apple Health or Health Connect. When optional
+            health sync launches in the future, it will remain strictly opt-in,
+            and Bodhi will never sell, share, or use health data for advertising
+            or analytics.
           </p>
         </section>
 
@@ -94,10 +105,13 @@ export default function PrivacyPolicyPage() {
           <p>
             You can export your complete meditation history at any time in CSV
             or JSON format from the History tab. You can permanently delete your
-            account and all associated cloud data directly inside the app
-            (Settings &rarr; Delete Account, which invokes{" "}
+            account and all associated cloud data directly inside Bodhi: on Web
+            via the Account menu (your avatar in the top bar) &rarr; Delete
+            Account, and on Mobile via Settings &rarr; Delete Account. Both
+            invoke{" "}
             <code className="font-mono text-xs">DELETE /api/account</code> and
-            cascades all sessions, tracks, presets, and refresh tokens).
+            permanently cascade all sessions, tracks, playlists, presets, and
+            refresh tokens.
           </p>
         </section>
 
@@ -124,6 +138,15 @@ export default function PrivacyPolicyPage() {
           </p>
         </section>
       </article>
+
+      <div className="mt-6 flex justify-center">
+        <Link
+          href="/"
+          className="inline-flex h-10 items-center rounded-full border border-black/8 bg-[var(--surface)] px-5 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)] dark:border-white/12"
+        >
+          &larr; Back to Bodhi
+        </Link>
+      </div>
     </main>
   );
 }

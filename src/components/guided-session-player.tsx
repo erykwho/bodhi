@@ -33,7 +33,10 @@ import { EarlyFinishCard } from "@/components/early-finish-card";
 import { useI18n } from "@/components/i18n-provider";
 import { useSessionBackGuard } from "@/components/navigation-provider";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import { DEFAULT_END_BELL_ID, type BellSoundId } from "@/lib/audio/sounds";
 import {
   saveMeditationSession,
@@ -44,6 +47,7 @@ import {
   formatSessionDuration,
 } from "@/lib/history/stats";
 import type { MeditationSessionItem } from "@/lib/history/types";
+import { isPendingSessionId } from "@/lib/offline/queue";
 import {
   clearMediaSession,
   setMediaSessionActionHandlers,
@@ -55,7 +59,7 @@ import {
   formatBytesLabel,
   getOfflineGuidedServerSnapshot,
   getOfflineGuidedSnapshot,
-  getOfflineTrackAudioBlobUrl,
+  resolveOfflineAudioSource,
   removeTrackAudioOffline,
   saveTrackAudioOffline,
   subscribeOfflineGuided,
@@ -149,42 +153,87 @@ declare global {
   }
 }
 
-function loadScriptOnce(src: string, id: string): Promise<void> {
+const SCRIPT_LOAD_TIMEOUT_MS = 10_000;
+
+function loadScriptOnce(
+  src: string,
+  id: string,
+  timeoutMs: number = SCRIPT_LOAD_TIMEOUT_MS
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.getElementById(id) as HTMLScriptElement | null;
-    if (existing) {
-      if (existing.dataset.loaded === "true") {
-        resolve();
-        return;
-      }
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener(
-        "error",
-        () => reject(new Error(`Failed to load ${src}`)),
-        { once: true }
-      );
+    if (existing?.dataset.loaded === "true") {
+      resolve();
       return;
     }
 
-    const script = document.createElement("script");
-    script.id = id;
-    script.src = src;
-    script.async = true;
-    script.addEventListener(
-      "load",
-      () => {
-        script.dataset.loaded = "true";
-        resolve();
-      },
-      { once: true }
-    );
-    script.addEventListener(
-      "error",
-      () => reject(new Error(`Failed to load ${src}`)),
-      { once: true }
-    );
-    document.head.appendChild(script);
+    const script = existing ?? document.createElement("script");
+    let settled = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      script.removeEventListener("load", handleLoad);
+      script.removeEventListener("error", handleError);
+    };
+
+    const handleLoad = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.dataset.loaded = "true";
+      resolve();
+    };
+
+    const handleError = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.remove();
+      reject(new Error(`Failed to load ${src}`));
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.remove();
+      reject(new Error(`Timed out loading ${src}`));
+    }, timeoutMs);
+
+    script.addEventListener("load", handleLoad, { once: true });
+    script.addEventListener("error", handleError, { once: true });
+
+    if (!existing) {
+      script.id = id;
+      script.src = src;
+      script.async = true;
+      document.head.appendChild(script);
+    }
   });
+}
+
+const ytApiWaiters = new Set<{
+  resolve: (yt: YouTubeAPI) => void;
+  reject: (err: Error) => void;
+}>();
+let ytReadyHookInstalled = false;
+
+function ensureYouTubeReadyHook(): void {
+  if (ytReadyHookInstalled) return;
+  ytReadyHookInstalled = true;
+  const previousReady = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    previousReady?.();
+    const waiters = Array.from(ytApiWaiters);
+    ytApiWaiters.clear();
+    for (const waiter of waiters) {
+      if (window.YT?.Player) {
+        waiter.resolve(window.YT);
+      } else {
+        waiter.reject(new Error("YouTube IFrame API unavailable"));
+      }
+    }
+  };
 }
 
 function loadYouTubeApi(): Promise<YouTubeAPI> {
@@ -194,20 +243,50 @@ function loadYouTubeApi(): Promise<YouTubeAPI> {
       return;
     }
 
-    const previousReady = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      previousReady?.();
-      if (window.YT?.Player) {
-        resolve(window.YT);
-      } else {
-        reject(new Error("YouTube IFrame API unavailable"));
-      }
+    ensureYouTubeReadyHook();
+
+    let settled = false;
+    const settleResolve = (yt: YouTubeAPI) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(readyTimeoutId);
+      ytApiWaiters.delete(waiter);
+      resolve(yt);
     };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(readyTimeoutId);
+      ytApiWaiters.delete(waiter);
+      reject(err);
+    };
+
+    const waiter = { resolve: settleResolve, reject: settleReject };
+    ytApiWaiters.add(waiter);
+
+    const readyTimeoutId = window.setTimeout(() => {
+      if (window.YT?.Player) {
+        settleResolve(window.YT);
+        return;
+      }
+      document.getElementById("bodhi-youtube-iframe-api")?.remove();
+      settleReject(new Error("Timed out waiting for YouTube IFrame API"));
+    }, SCRIPT_LOAD_TIMEOUT_MS);
 
     void loadScriptOnce(
       "https://www.youtube.com/iframe_api",
       "bodhi-youtube-iframe-api"
-    ).catch(reject);
+    )
+      .then(() => {
+        if (window.YT?.Player) {
+          settleResolve(window.YT);
+        }
+      })
+      .catch((err) => {
+        settleReject(
+          err instanceof Error ? err : new Error("Failed to load YouTube API")
+        );
+      });
   });
 }
 
@@ -339,40 +418,43 @@ export function GuidedSessionPlayer({
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.cancelBellStrikes();
+      audioRef.current?.stopPreview();
       audioRef.current = null;
     };
   }, []);
 
-  // Resolve locally cached Blob URL for saved audio tracks (Airplane Mode playback)
+  // Resolve locally cached offline audio source (SW Range stream preferred, Blob URL fallback)
   useEffect(() => {
     if (!isStreamAudio) return;
     let cancelled = false;
-    let createdUrl: string | null = null;
+    let createdObjectUrl: string | null = null;
 
-    void getOfflineTrackAudioBlobUrl(track.id).then((url) => {
+    void resolveOfflineAudioSource(track.id).then((resolved) => {
       if (cancelled) {
-        if (url) URL.revokeObjectURL(url);
+        if (resolved?.isObjectUrl) URL.revokeObjectURL(resolved.src);
         return;
       }
-      createdUrl = url;
-      setOfflineBlobUrl(url);
-      if (url) {
+      if (resolved?.isObjectUrl) {
+        createdObjectUrl = resolved.src;
+      }
+      setOfflineBlobUrl(resolved?.src ?? null);
+      if (resolved) {
         setPlayerErrorKey(null);
       }
     });
 
     return () => {
       cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
       }
     };
   }, [isSavedOffline, isStreamAudio, track.id]);
@@ -626,7 +708,10 @@ export function GuidedSessionPlayer({
         playSegmentStartRef.current !== null
           ? Math.max(0, Date.now() - playSegmentStartRef.current)
           : 0;
-      setExternalElapsedMs(accumulatedListenMsRef.current + activeSegmentMs);
+      const nextMs = accumulatedListenMsRef.current + activeSegmentMs;
+      setExternalElapsedMs((prev) =>
+        Math.floor(prev / 1000) === Math.floor(nextMs / 1000) ? prev : nextMs
+      );
     };
 
     const intervalId = window.setInterval(syncElapsed, 250);
@@ -1231,7 +1316,9 @@ export function GuidedSessionPlayer({
             {savedSessionId && (
               <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 <Check className="h-3 w-3" />
-                {m.guided.player.savedToHistory}
+                {isPendingSessionId(savedSessionId)
+                  ? m.timer.savedOffline
+                  : m.guided.player.savedToHistory}
               </p>
             )}
           </div>
@@ -1247,7 +1334,7 @@ export function GuidedSessionPlayer({
                   setNoteInput(event.target.value);
                   setNoteSaved(false);
                 }}
-                className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
               />
               <div className="mt-2 flex items-center justify-between">
                 <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1257,7 +1344,7 @@ export function GuidedSessionPlayer({
                   type="button"
                   onClick={() => void handleSaveCompletedNote()}
                   disabled={isSavingNote || !noteInput.trim()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                 >
                   {isSavingNote ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -1275,7 +1362,7 @@ export function GuidedSessionPlayer({
             <button
               type="button"
               onClick={() => playlistContext.onNextTrack(true)}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
             >
               <SkipForward className="h-4 w-4 shrink-0" />
               <span className="truncate">
@@ -1304,7 +1391,7 @@ export function GuidedSessionPlayer({
               className={`flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-semibold transition-colors ${
                 playlistContext?.hasNext
                   ? "border border-black/8 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
-                  : "bg-[var(--accent)] text-[#fcfaf6] hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                  : "bg-[var(--accent)] text-[var(--accent-foreground)] hover:bg-[var(--accent-strong)]"
               }`}
             >
               <RotateCcw className="h-4 w-4" />
@@ -1423,7 +1510,7 @@ export function GuidedSessionPlayer({
                   <button
                     type="button"
                     onClick={handleTrackCompleted}
-                    className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                   >
                     <Check className="h-3.5 w-3.5" />
                     {m.guided.player.completeSession}
@@ -1464,7 +1551,7 @@ export function GuidedSessionPlayer({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={handleStartExternalSession}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                     >
                       {m.guided.player.openExternalAndTrack(providerName)}
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1474,7 +1561,7 @@ export function GuidedSessionPlayer({
                       href={track.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                     >
                       {m.guided.player.openOriginal}
                       <ExternalLink className="h-3.5 w-3.5" />

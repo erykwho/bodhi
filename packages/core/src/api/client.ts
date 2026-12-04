@@ -93,6 +93,10 @@ export type BodhiFetchFn = (
   }
 ) => Promise<BodhiFetchResponse>;
 
+export interface BodhiRequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface BodhiApiClientConfig {
   /** Base origin (e.g. "https://bodhi.app" on mobile, or "" on web). */
   baseUrl: string;
@@ -163,9 +167,10 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
       method?: string;
       body?: unknown;
       auth?: boolean;
+      signal?: AbortSignal;
     } = {}
   ): Promise<T> {
-    const { method = "GET", body, auth = true } = options;
+    const { method = "GET", body, auth = true, signal } = options;
     const url = `${baseUrl}${path}`;
 
     const execute = async (tokenOverride?: string | null) => {
@@ -198,13 +203,29 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
 
       if (timeoutMs !== null && typeof AbortController !== "undefined") {
         const controller = new AbortController();
+        let onCallerAbort: (() => void) | null = null;
+        if (signal) {
+          if (signal.aborted) {
+            controller.abort(signal.reason);
+          } else {
+            onCallerAbort = () => controller.abort(signal.reason);
+            signal.addEventListener("abort", onCallerAbort, { once: true });
+          }
+        }
         init.signal = controller.signal;
         const timerId = setTimeout(() => controller.abort(), timeoutMs);
         try {
           return await fetchImpl(url, init);
         } finally {
           clearTimeout(timerId);
+          if (signal && onCallerAbort) {
+            signal.removeEventListener("abort", onCallerAbort);
+          }
         }
+      }
+
+      if (signal) {
+        init.signal = signal;
       }
 
       return fetchImpl(url, init);
@@ -212,9 +233,14 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
 
     let response = await execute();
 
-    if (response.status === 401 && auth && config.refreshAccessToken) {
+    if (
+      response.status === 401 &&
+      auth &&
+      config.refreshAccessToken &&
+      !signal?.aborted
+    ) {
       const freshToken = await runRefresh();
-      if (freshToken) {
+      if (freshToken && !signal?.aborted) {
         response = await execute(freshToken);
       }
     }
@@ -242,162 +268,215 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
     },
 
     // Mobile Auth
-    signInWithGoogleIdToken(idToken: string, deviceName?: string) {
+    signInWithGoogleIdToken(
+      idToken: string,
+      deviceName?: string,
+      options?: BodhiRequestOptions
+    ) {
       return request<MobileAuthTokens>("/api/mobile/auth/google", {
         method: "POST",
         body: { idToken, deviceName },
         auth: false,
+        signal: options?.signal,
       });
     },
 
-    signInWithAppleIdentityToken(params: {
-      identityToken: string;
-      fullName?: string | null;
-      email?: string | null;
-      deviceName?: string;
-    }) {
+    signInWithAppleIdentityToken(
+      params: {
+        identityToken: string;
+        fullName?: string | null;
+        email?: string | null;
+        deviceName?: string;
+      },
+      options?: BodhiRequestOptions
+    ) {
       return request<MobileAuthTokens>("/api/mobile/auth/apple", {
         method: "POST",
         body: params,
         auth: false,
+        signal: options?.signal,
       });
     },
 
-    refreshSession(refreshToken: string) {
+    refreshSession(refreshToken: string, options?: BodhiRequestOptions) {
       return request<MobileAuthTokens>("/api/mobile/auth/refresh", {
         method: "POST",
         body: { refreshToken },
         auth: false,
+        signal: options?.signal,
       });
     },
 
-    logoutMobile(refreshToken: string) {
+    logoutMobile(refreshToken: string, options?: BodhiRequestOptions) {
       return request<{ ok: true }>("/api/mobile/auth/logout", {
         method: "POST",
         body: { refreshToken },
         auth: false,
+        signal: options?.signal,
       });
     },
 
     // Bootstrap & Account
-    bootstrap() {
-      return request<BootstrapPayload>("/api/mobile/bootstrap");
+    bootstrap(options?: BodhiRequestOptions) {
+      return request<BootstrapPayload>("/api/mobile/bootstrap", {
+        signal: options?.signal,
+      });
     },
 
-    deleteAccount() {
+    deleteAccount(options?: BodhiRequestOptions) {
       return request<{ deleted: true }>("/api/account", {
         method: "DELETE",
+        signal: options?.signal,
       });
     },
 
     // Sessions
-    listSessions() {
-      return request<{ sessions: MeditationSessionItem[] }>("/api/sessions");
-    },
-
-    createSession(payload: SaveSessionPayload) {
-      return request<{ session: MeditationSessionItem }>("/api/sessions", {
-        method: "POST",
-        body: payload,
+    listSessions(options?: BodhiRequestOptions) {
+      return request<{ sessions: MeditationSessionItem[] }>("/api/sessions", {
+        signal: options?.signal,
       });
     },
 
-    updateSessionNote(sessionId: string, note: string | null) {
+    createSession(
+      payload: SaveSessionPayload,
+      options?: BodhiRequestOptions
+    ) {
+      return request<{ session: MeditationSessionItem }>("/api/sessions", {
+        method: "POST",
+        body: payload,
+        signal: options?.signal,
+      });
+    },
+
+    updateSessionNote(
+      sessionId: string,
+      note: string | null,
+      options?: BodhiRequestOptions
+    ) {
       return request<{ session: MeditationSessionItem }>(
         `/api/sessions/${encodeURIComponent(sessionId)}`,
         {
           method: "PATCH",
           body: { note },
+          signal: options?.signal,
         }
       );
     },
 
-    deleteSession(sessionId: string) {
+    deleteSession(sessionId: string, options?: BodhiRequestOptions) {
       return request<{ deleted: true }>(
         `/api/sessions/${encodeURIComponent(sessionId)}`,
         {
           method: "DELETE",
+          signal: options?.signal,
         }
       );
     },
 
     // Tracks
-    listTracks() {
-      return request<{ tracks: FavoriteTrackItem[] }>("/api/tracks");
+    listTracks(options?: BodhiRequestOptions) {
+      return request<{ tracks: FavoriteTrackItem[] }>("/api/tracks", {
+        signal: options?.signal,
+      });
     },
 
-    resolveTrack(url: string) {
+    resolveTrack(url: string, options?: BodhiRequestOptions) {
       return request<{ track: ResolvedTrackMetadata }>("/api/tracks/resolve", {
         method: "POST",
         body: { url },
+        signal: options?.signal,
       });
     },
 
-    createTrack(payload: CreateTrackPayload) {
+    createTrack(payload: CreateTrackPayload, options?: BodhiRequestOptions) {
       return request<{ track: FavoriteTrackItem }>("/api/tracks", {
         method: "POST",
         body: payload,
+        signal: options?.signal,
       });
     },
 
-    updateTrack(trackId: string, payload: UpdateTrackPayload) {
+    updateTrack(
+      trackId: string,
+      payload: UpdateTrackPayload,
+      options?: BodhiRequestOptions
+    ) {
       return request<{ track: FavoriteTrackItem }>(
         `/api/tracks/${encodeURIComponent(trackId)}`,
         {
           method: "PATCH",
           body: payload,
+          signal: options?.signal,
         }
       );
     },
 
-    reorderTracks(orderedIds: string[]) {
+    reorderTracks(orderedIds: string[], options?: BodhiRequestOptions) {
       return request<{ orderedIds: string[] }>("/api/tracks/reorder", {
         method: "PATCH",
         body: { orderedIds },
+        signal: options?.signal,
       });
     },
 
-    deleteTrack(trackId: string) {
+    deleteTrack(trackId: string, options?: BodhiRequestOptions) {
       return request<{ deleted: true }>(
         `/api/tracks/${encodeURIComponent(trackId)}`,
         {
           method: "DELETE",
+          signal: options?.signal,
         }
       );
     },
 
     // Playlists
-    listPlaylists() {
-      return request<{ playlists: TrackPlaylistItem[] }>("/api/playlists");
-    },
-
-    createPlaylist(payload: CreatePlaylistPayload) {
-      return request<{ playlist: TrackPlaylistItem }>("/api/playlists", {
-        method: "POST",
-        body: payload,
+    listPlaylists(options?: BodhiRequestOptions) {
+      return request<{ playlists: TrackPlaylistItem[] }>("/api/playlists", {
+        signal: options?.signal,
       });
     },
 
-    updatePlaylist(playlistId: string, payload: UpdatePlaylistPayload) {
+    createPlaylist(
+      payload: CreatePlaylistPayload,
+      options?: BodhiRequestOptions
+    ) {
+      return request<{ playlist: TrackPlaylistItem }>("/api/playlists", {
+        method: "POST",
+        body: payload,
+        signal: options?.signal,
+      });
+    },
+
+    updatePlaylist(
+      playlistId: string,
+      payload: UpdatePlaylistPayload,
+      options?: BodhiRequestOptions
+    ) {
       return request<{ playlist: TrackPlaylistItem }>(
         `/api/playlists/${encodeURIComponent(playlistId)}`,
         {
           method: "PATCH",
           body: payload,
+          signal: options?.signal,
         }
       );
     },
 
-    deletePlaylist(playlistId: string) {
+    deletePlaylist(playlistId: string, options?: BodhiRequestOptions) {
       return request<{ deleted: true }>(
         `/api/playlists/${encodeURIComponent(playlistId)}`,
         {
           method: "DELETE",
+          signal: options?.signal,
         }
       );
     },
 
-    addTracksToPlaylist(playlistId: string, trackIds: string[]) {
+    addTracksToPlaylist(
+      playlistId: string,
+      trackIds: string[],
+      options?: BodhiRequestOptions
+    ) {
       return request<{
         playlist: TrackPlaylistItem;
         addedCount: number;
@@ -406,62 +485,86 @@ export function createBodhiApiClient(config: BodhiApiClientConfig) {
       }>(`/api/playlists/${encodeURIComponent(playlistId)}/tracks`, {
         method: "POST",
         body: { trackIds },
+        signal: options?.signal,
       });
     },
 
-    removeTrackFromPlaylist(playlistId: string, trackId: string) {
+    removeTrackFromPlaylist(
+      playlistId: string,
+      trackId: string,
+      options?: BodhiRequestOptions
+    ) {
       return request<{ playlist: TrackPlaylistItem }>(
         `/api/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`,
         {
           method: "DELETE",
+          signal: options?.signal,
         }
       );
     },
 
-    reorderPlaylistTracks(playlistId: string, orderedTrackIds: string[]) {
+    reorderPlaylistTracks(
+      playlistId: string,
+      orderedTrackIds: string[],
+      options?: BodhiRequestOptions
+    ) {
       return request<{ playlist: TrackPlaylistItem }>(
         `/api/playlists/${encodeURIComponent(playlistId)}/reorder`,
         {
           method: "PATCH",
           body: { orderedTrackIds },
+          signal: options?.signal,
         }
       );
     },
 
-    resolveExternalPlaylist(url: string) {
+    resolveExternalPlaylist(url: string, options?: BodhiRequestOptions) {
       return request<{ playlist: ResolvedExternalPlaylist }>(
         "/api/playlists/resolve",
         {
           method: "POST",
           body: { url },
+          signal: options?.signal,
         }
       );
     },
 
-    importExternalPlaylist(payload: ImportExternalPlaylistPayload) {
+    importExternalPlaylist(
+      payload: ImportExternalPlaylistPayload,
+      options?: BodhiRequestOptions
+    ) {
       return request<ImportExternalPlaylistResponse>("/api/playlists/import", {
         method: "POST",
         body: payload,
+        signal: options?.signal,
       });
     },
 
     // Presets
-    listPresets() {
-      return request<{ presets: TimerPresetItem[] }>("/api/presets");
-    },
-
-    createPreset(name: string, preferences: TimerPreferences) {
-      return request<{ preset: TimerPresetItem }>("/api/presets", {
-        method: "POST",
-        body: { name, preferences },
+    listPresets(options?: BodhiRequestOptions) {
+      return request<{ presets: TimerPresetItem[] }>("/api/presets", {
+        signal: options?.signal,
       });
     },
 
-    deletePreset(presetId: string) {
+    createPreset(
+      name: string,
+      preferences: TimerPreferences,
+      options?: BodhiRequestOptions
+    ) {
+      return request<{ preset: TimerPresetItem }>("/api/presets", {
+        method: "POST",
+        body: { name, preferences },
+        signal: options?.signal,
+      });
+    },
+
+    deletePreset(presetId: string, options?: BodhiRequestOptions) {
       return request<{ deleted: true }>(
         `/api/presets/${encodeURIComponent(presetId)}`,
         {
           method: "DELETE",
+          signal: options?.signal,
         }
       );
     },

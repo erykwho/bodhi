@@ -2,12 +2,15 @@ import { Tabs } from "expo-router";
 import { CalendarDays, Headphones, Timer } from "lucide-react-native";
 import React from "react";
 import { Platform } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBodhiI18n } from "../../state/I18nContext";
 import { useBodhiTheme } from "../../state/ThemeContext";
 
 export default function TabsLayout() {
   const { colors } = useBodhiTheme();
   const { m } = useBodhiI18n();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, Platform.OS === "ios" ? 20 : 8);
 
   return (
     <Tabs
@@ -20,7 +23,8 @@ export default function TabsLayout() {
           borderTopColor: colors.border,
           borderTopWidth: 1,
           paddingTop: 6,
-          height: Platform.OS === "ios" ? 84 : 64,
+          paddingBottom: bottomInset,
+          height: 56 + bottomInset,
         },
         tabBarLabelStyle: {
           fontSize: 11,

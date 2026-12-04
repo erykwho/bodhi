@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseCachedTracks } from "@/lib/tracks/playlists";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 import {
   OFFLINE_GUIDED_AUDIO_CACHE_NAME,
   OFFLINE_GUIDED_STORAGE_KEY,
   buildOfflineAudioCacheKey,
   cacheGuidedPlaylists,
+  cacheGuidedSnapshot,
   cacheGuidedTrackList,
   formatBytesLabel,
   getGuidedAutoAdvanceSnapshot,
@@ -13,6 +15,7 @@ import {
   removeTrackAudioOffline,
   saveTrackAudioOffline,
   setGuidedAutoAdvancePreference,
+  subscribeOfflineGuided,
 } from "./audio-cache";
 
 const SAMPLE_TRACK: FavoriteTrackItem = {
@@ -266,5 +269,118 @@ describe("offline guided audio cache", () => {
     expect(meta.bytes).toBe(4);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getOfflineGuidedSnapshot().savedAudio[driveTrack.id]?.bytes).toBe(4);
+  });
+
+  it("drops corrupted or incomplete entries and normalizes fields in parseCachedTracks", () => {
+    expect(parseCachedTracks(null)).toEqual([]);
+    expect(parseCachedTracks("invalid")).toEqual([]);
+    expect(parseCachedTracks({ id: "not-an-array" })).toEqual([]);
+
+    const parsed = parseCachedTracks([
+      null,
+      123,
+      {
+        id: "missing-provider",
+        title: "Bad",
+        url: "https://example.com/a.mp3",
+        externalId: "a",
+      },
+      {
+        id: "unknown-provider",
+        provider: "SPOTIFY",
+        title: "Unsupported",
+        url: "https://open.spotify.com/track/123",
+        externalId: "123",
+      },
+      {
+        id: "missing-external-id",
+        provider: "YOUTUBE",
+        title: "Missing External",
+        url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "   ",
+      },
+      {
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Morning Meditation",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+        author: "   ",
+        thumbnailUrl: 42,
+        tags: ["Morning", 99, "", "  ", "Focus"],
+        isFavorite: 1,
+      },
+      {
+        // Duplicate ID should be ignored
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Duplicate",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+      },
+    ]);
+
+    expect(parsed).toEqual([
+      {
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Morning Meditation",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+        author: null,
+        thumbnailUrl: null,
+        tags: ["Morning", "Focus"],
+        isFavorite: true,
+        createdAt: new Date(0).toISOString(),
+      },
+    ]);
+  });
+
+  it("writes tracks and playlists atomically in cacheGuidedSnapshot and short-circuits identical writes", () => {
+    const lsStore = new Map<string, string>();
+    const setItem = vi.fn((k: string, v: string) => {
+      lsStore.set(k, v);
+    });
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      localStorage: {
+        getItem: (k: string) => lsStore.get(k) ?? null,
+        setItem,
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+
+    const listener = vi.fn();
+    const unsubscribe = subscribeOfflineGuided(listener);
+
+    try {
+      cacheGuidedSnapshot([SAMPLE_TRACK], [SAMPLE_PLAYLIST]);
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      const snap = getOfflineGuidedSnapshot();
+      expect(snap.tracks).toEqual([SAMPLE_TRACK]);
+      expect(snap.playlists).toEqual([SAMPLE_PLAYLIST]);
+
+      // Identical payload must skip both localStorage.setItem and emitChange()
+      cacheGuidedSnapshot([{ ...SAMPLE_TRACK }], [{ ...SAMPLE_PLAYLIST }]);
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // Identical track-only write also short-circuits
+      cacheGuidedTrackList([{ ...SAMPLE_TRACK }]);
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // Actual change triggers a write and notifies subscribers
+      cacheGuidedSnapshot(
+        [{ ...SAMPLE_TRACK, isFavorite: false }],
+        [SAMPLE_PLAYLIST]
+      );
+      expect(setItem).toHaveBeenCalledTimes(2);
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });

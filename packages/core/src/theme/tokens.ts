@@ -7,6 +7,7 @@ export interface BodhiColorPalette {
   foreground: string;
   foregroundMuted: string;
   accent: string;
+  accentForeground: string;
   accentStrong: string;
   accentSoft: string;
   warmAmber: string;
@@ -27,6 +28,7 @@ export const BODHI_COLORS: Record<BodhiThemeMode, BodhiColorPalette> = {
     foreground: "#232a26",
     foregroundMuted: "#5c665f",
     accent: "#4a6b5d",
+    accentForeground: "#fcfaf6",
     accentStrong: "#3b584b",
     accentSoft: "#e3ebe6",
     warmAmber: "#c88a55",
@@ -41,6 +43,7 @@ export const BODHI_COLORS: Record<BodhiThemeMode, BodhiColorPalette> = {
     foreground: "#eceae4",
     foregroundMuted: "#9aa69e",
     accent: "#7da390",
+    accentForeground: "#151917",
     accentStrong: "#92b6a4",
     accentSoft: "#24322b",
     warmAmber: "#d49b63",

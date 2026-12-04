@@ -55,7 +55,7 @@ export function AppHeader() {
               styles.accountButton,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
-            accessibilityLabel="Settings"
+            accessibilityLabel={m.settings.title}
           >
             {user ? (
               <View

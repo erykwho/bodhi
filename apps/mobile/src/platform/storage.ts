@@ -25,6 +25,7 @@ import {
 import {
   GUIDED_AUTO_ADVANCE_STORAGE_KEY,
   parseCachedPlaylists,
+  parseCachedTracks,
   parseGuidedAutoAdvancePreference,
 } from "@bodhi/core/tracks/playlists";
 import type {
@@ -143,8 +144,7 @@ export function readCachedTracks(userId: string): FavoriteTrackItem[] {
   const raw = mobileStorage.getItem(`${TRACKS_CACHE_KEY_PREFIX}${userId}`);
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as FavoriteTrackItem[]) : [];
+    return parseCachedTracks(JSON.parse(raw));
   } catch {
     return [];
   }

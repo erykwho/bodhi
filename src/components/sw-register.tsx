@@ -15,26 +15,29 @@ export function ServiceWorkerRegister() {
       return;
     }
 
-    let cancelled = false;
-
     const register = async () => {
       try {
-        const registration = await navigator.serviceWorker.register("/sw.js", {
+        await navigator.serviceWorker.register("/sw.js", {
           scope: "/",
           updateViaCache: "none",
         });
-        if (!cancelled) {
-          void registration.update();
-        }
       } catch {
         // Gracefully ignore SW registration failures on restricted contexts
       }
     };
 
-    void register();
+    if (document.readyState === "complete") {
+      void register();
+      return;
+    }
+
+    const onLoad = () => {
+      void register();
+    };
+    window.addEventListener("load", onLoad, { once: true });
 
     return () => {
-      cancelled = true;
+      window.removeEventListener("load", onLoad);
     };
   }, []);
 

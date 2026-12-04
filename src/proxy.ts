@@ -11,6 +11,7 @@ const { auth } = NextAuth(authConfig);
 function isProtectedApiPath(pathname: string): boolean {
   return (
     pathname.startsWith("/api/tracks") ||
+    pathname.startsWith("/api/playlists") ||
     pathname.startsWith("/api/sessions") ||
     pathname.startsWith("/api/presets") ||
     pathname.startsWith("/api/account") ||
@@ -63,6 +64,6 @@ export const proxy = auth(async (req) => {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons/|audio/).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons/|audio/|_bodhi_offline_audio/|api/health|privacy|support).*)",
   ],
 };

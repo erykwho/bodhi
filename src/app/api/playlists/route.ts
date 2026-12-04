@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   MAX_PLAYLISTS_PER_USER,
@@ -35,21 +35,22 @@ const createPlaylistSchema = z.object({
 
 export async function GET() {
   try {
-    const user = await requireUser();
+    const user = await requireUserId();
     const playlists = await prisma.trackPlaylist.findMany({
       where: { userId: user.id },
       orderBy: [{ position: "asc" }, { createdAt: "desc" }],
       include: PLAYLIST_INCLUDE_ITEMS,
+      take: MAX_PLAYLISTS_PER_USER,
     });
 
-    return NextResponse.json({
+    return privateJson({
       playlists: playlists.map(serializePlaylist),
     });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists] GET error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to load playlists" },
       { status: 500 }
     );
@@ -58,12 +59,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const user = await requireUser();
-    const body = await request.json();
+    const user = await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = createPlaylistSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid playlist payload" },
         { status: 400 }
       );
@@ -71,18 +72,8 @@ export async function POST(request: Request) {
 
     const name = normalizePlaylistName(parsed.data.name);
     if (!name) {
-      return NextResponse.json(
+      return privateJson(
         { error: "Playlist name is required" },
-        { status: 400 }
-      );
-    }
-
-    const existingCount = await prisma.trackPlaylist.count({
-      where: { userId: user.id },
-    });
-    if (existingCount >= MAX_PLAYLISTS_PER_USER) {
-      return NextResponse.json(
-        { error: `Maximum of ${MAX_PLAYLISTS_PER_USER} playlists reached` },
         { status: 400 }
       );
     }
@@ -92,21 +83,33 @@ export async function POST(request: Request) {
       new Set(parsed.data.trackIds ?? [])
     ).slice(0, MAX_TRACKS_PER_PLAYLIST);
 
-    // Strictly validate that every referenced trackId belongs to this user
-    let validTrackIds: string[] = [];
-    if (requestedTrackIds.length > 0) {
-      const ownedTracks = await prisma.favoriteTrack.findMany({
-        where: { userId: user.id, id: { in: requestedTrackIds } },
-        select: { id: true },
-      });
-      const ownedSet = new Set(ownedTracks.map((t) => t.id));
-      validTrackIds = requestedTrackIds.filter((id) => ownedSet.has(id));
+    const [existingCount, lastPosition, ownedTracks] = await Promise.all([
+      prisma.trackPlaylist.count({
+        where: { userId: user.id },
+      }),
+      prisma.trackPlaylist.aggregate({
+        where: { userId: user.id },
+        _max: { position: true },
+      }),
+      requestedTrackIds.length > 0
+        ? prisma.favoriteTrack.findMany({
+            where: { userId: user.id, id: { in: requestedTrackIds } },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    if (existingCount >= MAX_PLAYLISTS_PER_USER) {
+      return privateJson(
+        { error: `Maximum of ${MAX_PLAYLISTS_PER_USER} playlists reached` },
+        { status: 400 }
+      );
     }
 
-    const lastPosition = await prisma.trackPlaylist.aggregate({
-      where: { userId: user.id },
-      _max: { position: true },
-    });
+    // Strictly validate that every referenced trackId belongs to this user
+    const ownedSet = new Set(ownedTracks.map((t) => t.id));
+    const validTrackIds = requestedTrackIds.filter((id) => ownedSet.has(id));
+
     const nextPosition =
       lastPosition._max.position !== null ? lastPosition._max.position + 1 : 0;
 
@@ -130,7 +133,7 @@ export async function POST(request: Request) {
       include: PLAYLIST_INCLUDE_ITEMS,
     });
 
-    return NextResponse.json(
+    return privateJson(
       { playlist: serializePlaylist(created) },
       { status: 201 }
     );
@@ -138,7 +141,7 @@ export async function POST(request: Request) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to create playlist" },
       { status: 500 }
     );

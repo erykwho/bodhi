@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useRef,
@@ -42,7 +44,10 @@ import {
   type SoundSheetSlot,
 } from "@/components/sound-picker-sheet";
 import { ZenDimOverlay } from "@/components/zen-dim-overlay";
-import { MeditationAudioEngine } from "@/lib/audio/engine";
+import {
+  getSharedMeditationAudioEngine,
+  type MeditationAudioEngine,
+} from "@/lib/audio/engine";
 import type { AmbientSoundId, BellSoundId } from "@/lib/audio/sounds";
 import { getBreathingPreferencesSnapshot } from "@/lib/breathing/preferences";
 import {
@@ -80,9 +85,9 @@ import {
   getTimerPreferencesSnapshot,
   subscribeTimerPreferences,
   updateTimerPreferences,
+  updateTimerPreferencesDebounced,
 } from "@/lib/timer/preferences";
 import {
-  readLocalPresets,
   writeLocalPresets,
   type TimerPresetItem,
 } from "@/lib/timer/presets";
@@ -106,7 +111,8 @@ interface MeditationTimerProps {
   isAuthenticated?: boolean;
   userId?: string | null;
   isOnline?: boolean;
-  initialPresets?: TimerPresetItem[];
+  presets: TimerPresetItem[];
+  onPresetsChange: Dispatch<SetStateAction<TimerPresetItem[]>>;
   onSessionActiveChange?: (active: boolean) => void;
   onSessionSaved?: (session: MeditationSessionItem) => void;
   onSessionUpdated?: (session: MeditationSessionItem) => void;
@@ -116,7 +122,8 @@ export function MeditationTimer({
   isAuthenticated = false,
   userId = null,
   isOnline = true,
-  initialPresets = [],
+  presets,
+  onPresetsChange: setPresets,
   onSessionActiveChange,
   onSessionSaved,
   onSessionUpdated,
@@ -165,7 +172,6 @@ export function MeditationTimer({
     useState<SoundSheetSlot | null>(null);
 
   // V5 Practice Presets & Zen Dim Mode
-  const [presets, setPresets] = useState<TimerPresetItem[]>(initialPresets);
   const [isSavingPreset, setIsSavingPreset] = useState<boolean>(false);
   const [isDimmed, setIsDimmed] = useState<boolean>(false);
 
@@ -181,26 +187,6 @@ export function MeditationTimer({
     durationInputRef.current?.select();
   }, [isEditingDuration]);
 
-  // Hydrate local presets when signed out or offline, and cache cloud presets locally
-  useEffect(() => {
-    let cancelled = false;
-    if (isAuthenticated && initialPresets.length > 0) {
-      writeLocalPresets(initialPresets);
-      return;
-    }
-    const local = readLocalPresets();
-    if (local.length > 0 && initialPresets.length === 0) {
-      queueMicrotask(() => {
-        if (!cancelled) {
-          setPresets(local);
-        }
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [initialPresets, isAuthenticated]);
-
   // Active session state
   const [phase, setPhase] = useState<TimerPhase>("idle");
   const [pausedFromPhase, setPausedFromPhase] = useState<"warmup" | "running">(
@@ -211,12 +197,17 @@ export function MeditationTimer({
   );
   const [openElapsedMs, setOpenElapsedMs] = useState<number>(0);
 
+  const remainingMsRef = useRef<number>(durationMinutes * 60 * 1000);
   const endTimeRef = useRef<number | null>(null);
   const openSegmentStartRef = useRef<number | null>(null);
   const openAccumulatedMsRef = useRef<number>(0);
   const lastIntervalIndexRef = useRef<number>(0);
   const sessionStartedAtRef = useRef<string | null>(null);
   const audioRef = useRef<MeditationAudioEngine | null>(null);
+
+  useEffect(() => {
+    remainingMsRef.current = remainingMs;
+  }, [remainingMs]);
 
   // V3/V4/V9 History logging state
   const [savedSessionId, setSavedSessionId] = useState<string | null>(null);
@@ -232,7 +223,7 @@ export function MeditationTimer({
 
   const getAudioEngine = useCallback(() => {
     if (!audioRef.current) {
-      audioRef.current = new MeditationAudioEngine();
+      audioRef.current = getSharedMeditationAudioEngine();
     }
     return audioRef.current;
   }, []);
@@ -243,7 +234,9 @@ export function MeditationTimer({
 
   useEffect(() => {
     return () => {
-      audioRef.current?.dispose();
+      audioRef.current?.cancelBellStrikes();
+      audioRef.current?.stopPreview();
+      audioRef.current?.stopAmbient(0.25);
       audioRef.current = null;
     };
   }, []);
@@ -471,7 +464,7 @@ export function MeditationTimer({
 
   const handleVolumeChange = useCallback(
     (nextVolume: number) => {
-      updateTimerPreferences({ ambientVolume: nextVolume });
+      updateTimerPreferencesDebounced({ ambientVolume: nextVolume });
       setIsAmbientMuted(nextVolume === 0);
       if (previewingSoundId || phase === "running") {
         audioRef.current?.setAmbientVolume(nextVolume);
@@ -583,8 +576,9 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       endTimeRef.current = null;
+      remainingMsRef.current = currentRemaining;
       setRemainingMs(currentRemaining);
     }
 
@@ -592,7 +586,7 @@ export function MeditationTimer({
     setIsDimmed(false);
     setPhase("paused");
     audioRef.current?.stopAmbient(0.5);
-  }, [getLiveOpenElapsedMs, openEnded, phase, remainingMs]);
+  }, [getLiveOpenElapsedMs, openEnded, phase]);
 
   const handleResume = useCallback(() => {
     if (phase !== "paused") return;
@@ -607,7 +601,7 @@ export function MeditationTimer({
     if (pausedFromPhase === "running" && openEnded) {
       openSegmentStartRef.current = Date.now();
     } else {
-      endTimeRef.current = Date.now() + remainingMs;
+      endTimeRef.current = Date.now() + remainingMsRef.current;
     }
     setPhase(pausedFromPhase);
 
@@ -628,7 +622,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     selectedSound,
   ]);
 
@@ -649,6 +642,7 @@ export function MeditationTimer({
     setNoteInput("");
     setNoteSaved(false);
     setOpenElapsedMs(0);
+    remainingMsRef.current = totalSessionMs;
     setRemainingMs(totalSessionMs);
     setPhase("idle");
   }, [stopPreview, totalSessionMs]);
@@ -674,12 +668,13 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       elapsedSec = Math.floor(
         computeElapsedMs(totalSessionMs, currentRemaining) / 1000
       );
       if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS && isAuthenticated) {
         endTimeRef.current = null;
+        remainingMsRef.current = currentRemaining;
         setRemainingMs(currentRemaining);
       }
     }
@@ -729,7 +724,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     resetToIdle,
     totalSessionMs,
   ]);
@@ -743,12 +737,42 @@ export function MeditationTimer({
       ? Math.floor(computeElapsedMs(totalSessionMs, remainingMs) / 1000)
       : -1;
 
+  const mediaSessionHandlersRef = useRef({
+    onPlay: handleResume,
+    onPause: handlePause,
+    onStop: handleFinish,
+  });
+
+  useEffect(() => {
+    mediaSessionHandlersRef.current = {
+      onPlay: handleResume,
+      onPause: handlePause,
+      onStop: handleFinish,
+    };
+  }, [handleFinish, handlePause, handleResume]);
+
+  // Register Media Session handlers once per open session and clear ONLY when closing or unmounting
   useEffect(() => {
     if (isBreathingMode) return;
     if (!isTimerSessionOpen) {
       clearMediaSession();
       return;
     }
+
+    setMediaSessionActionHandlers({
+      onPlay: () => mediaSessionHandlersRef.current.onPlay(),
+      onPause: () => mediaSessionHandlersRef.current.onPause(),
+      onStop: () => mediaSessionHandlersRef.current.onStop(),
+    });
+
+    return () => {
+      clearMediaSession();
+    };
+  }, [isBreathingMode, isTimerSessionOpen]);
+
+  // Keep Media Session metadata synced without tearing down the session
+  useEffect(() => {
+    if (!isTimerSessionOpen) return;
 
     setMediaSessionMetadata({
       title: openEnded
@@ -760,29 +784,20 @@ export function MeditationTimer({
           : m.mediaSession.artist,
       album: "Bodhi",
     });
-    setMediaSessionPlaybackState(phase === "paused" ? "paused" : "playing");
-    setMediaSessionActionHandlers({
-      onPlay: handleResume,
-      onPause: handlePause,
-      onStop: handleFinish,
-    });
-
-    return () => {
-      clearMediaSession();
-    };
   }, [
     durationMinutes,
-    handleFinish,
-    handlePause,
-    handleResume,
-    isBreathingMode,
     isTimerSessionOpen,
     m.mediaSession,
     m.sounds.ambient,
     openEnded,
-    phase,
     selectedSound,
   ]);
+
+  // Keep Media Session playbackState synced without tearing down the session
+  useEffect(() => {
+    if (!isTimerSessionOpen) return;
+    setMediaSessionPlaybackState(phase === "paused" ? "paused" : "playing");
+  }, [isTimerSessionOpen, phase]);
 
   useEffect(() => {
     if (!isTimerSessionOpen) return;
@@ -924,12 +939,13 @@ export function MeditationTimer({
       const currentRemaining =
         endTimeRef.current !== null
           ? computeRemainingMs(endTimeRef.current, Date.now())
-          : remainingMs;
+          : remainingMsRef.current;
       elapsedSec = Math.floor(
         computeElapsedMs(totalSessionMs, currentRemaining) / 1000
       );
       if (elapsedSec >= MIN_SAVEABLE_EARLY_STOP_SECONDS) {
         endTimeRef.current = null;
+        remainingMsRef.current = currentRemaining;
         setRemainingMs(currentRemaining);
       }
     }
@@ -951,7 +967,6 @@ export function MeditationTimer({
     openEnded,
     pausedFromPhase,
     phase,
-    remainingMs,
     resetToIdle,
     totalSessionMs,
   ]);
@@ -1114,7 +1129,7 @@ export function MeditationTimer({
         setIsSavingPreset(false);
       }
     },
-    [isAuthenticated, isOnline, prefs]
+    [isAuthenticated, isOnline, prefs, setPresets]
   );
 
   const handleDeletePreset = useCallback(
@@ -1132,8 +1147,21 @@ export function MeditationTimer({
         return next;
       });
     },
-    [isAuthenticated, isOnline]
+    [isAuthenticated, isOnline, setPresets]
   );
+
+  const livePhaseAnnouncement =
+    phase === "warmup"
+      ? m.timer.live.warmup
+      : phase === "running"
+        ? openEnded
+          ? m.timer.live.activeOpen
+          : m.timer.live.active
+        : phase === "paused"
+          ? m.timer.live.paused
+          : phase === "completed"
+            ? m.timer.live.completed
+            : "";
 
   return (
     <>
@@ -1311,7 +1339,7 @@ export function MeditationTimer({
                           onClick={() => handleDurationChange(preset)}
                           className={`h-10 rounded-xl text-sm font-medium whitespace-nowrap tabular-nums transition-colors ${
                             isSelected
-                              ? "bg-[var(--accent)] text-[#fcfaf6] dark:text-[#151917]"
+                              ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
                               : "border border-black/6 bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-muted)] dark:border-white/10"
                           }`}
                         >
@@ -1339,7 +1367,7 @@ export function MeditationTimer({
               <section className="flex flex-col gap-3">
                 {/* Warm-up Selector */}
                 <div className="flex items-center justify-between gap-3 rounded-2xl border border-black/6 bg-[var(--surface)] px-4 py-3 dark:border-white/10">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-[var(--foreground)]">
                       {m.timer.warmup}
                     </p>
@@ -1348,7 +1376,7 @@ export function MeditationTimer({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-muted)] p-1">
+                  <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-muted)] p-1">
                     {WARMUP_OPTIONS_SECONDS.map((seconds) => {
                       const isSelected = warmupSeconds === seconds;
                       return (
@@ -1411,7 +1439,7 @@ export function MeditationTimer({
                 <button
                   type="button"
                   onClick={handleStart}
-                  className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[#fcfaf6] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99] dark:text-[#151917]"
+                  className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-base font-semibold text-[var(--accent-foreground)] shadow-xs transition-colors hover:bg-[var(--accent-strong)] active:scale-[0.99]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   {m.timer.beginSession}
@@ -1452,7 +1480,11 @@ export function MeditationTimer({
                 {phase === "running" && (
                   <div
                     aria-hidden="true"
-                    className="animate-breathe pointer-events-none absolute h-64 w-64 rounded-full bg-[var(--accent)]/12 blur-2xl"
+                    className="animate-breathe pointer-events-none absolute h-64 w-64 rounded-full"
+                    style={{
+                      background:
+                        "radial-gradient(circle, color-mix(in srgb, var(--accent) 18%, transparent) 0%, transparent 70%)",
+                    }}
                   />
                 )}
 
@@ -1581,7 +1613,7 @@ export function MeditationTimer({
                       <button
                         type="button"
                         onClick={handleResume}
-                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                       >
                         <Play className="h-4 w-4 fill-current" />
                         {m.timer.resume}
@@ -1590,7 +1622,7 @@ export function MeditationTimer({
                       <button
                         type="button"
                         onClick={handlePause}
-                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                        className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                       >
                         <Pause className="h-4 w-4 fill-current" />
                         {m.timer.pause}
@@ -1636,7 +1668,7 @@ export function MeditationTimer({
                         setNoteInput(event.target.value);
                         setNoteSaved(false);
                       }}
-                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
+                      className="w-full resize-none rounded-xl border border-black/10 bg-[var(--background)] px-3 py-2 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70 focus:border-[var(--accent)] dark:border-white/12"
                     />
                     <div className="mt-2 flex items-center justify-between">
                       <span className="text-[11px] text-[var(--foreground-muted)]">
@@ -1646,7 +1678,7 @@ export function MeditationTimer({
                         type="button"
                         onClick={() => void handleSaveCompletedNote()}
                         disabled={isSavingNote || !noteInput.trim()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[#fcfaf6] disabled:opacity-40 dark:text-[#151917]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-40"
                       >
                         {isSavingNote ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -1672,7 +1704,7 @@ export function MeditationTimer({
                 <button
                   type="button"
                   onClick={resetToIdle}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-sm font-semibold text-[#fcfaf6] transition-colors hover:bg-[var(--accent-strong)] dark:text-[#151917]"
+                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-3 text-sm font-semibold text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-strong)]"
                 >
                   <Home className="h-4 w-4 shrink-0" />
                   {m.timer.backToHome}
@@ -1680,6 +1712,10 @@ export function MeditationTimer({
               </div>
             </div>
           )}
+
+          <div className="sr-only" aria-live="polite" aria-atomic="true">
+            {livePhaseAnnouncement}
+          </div>
 
           <SoundPickerSheet
             slot={phase === "idle" ? activeSoundSheet : null}
@@ -1704,7 +1740,7 @@ export function MeditationTimer({
               updateTimerPreferences({ endBellStrikes: strikes })
             }
             onChangeBellVolume={(volume) =>
-              updateTimerPreferences({ bellVolume: volume })
+              updateTimerPreferencesDebounced({ bellVolume: volume })
             }
             onToggleIntervalEnabled={(enabled) =>
               updateTimerPreferences({ intervalEnabled: enabled })

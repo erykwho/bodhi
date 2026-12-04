@@ -164,11 +164,17 @@ async function precacheAppShell(cache) {
     }
   }
 
-  // Cache static icons, manifest, and all 13 audio files individually (never all-or-nothing)
+  // Cache static icons, manifest, and all 13 audio files individually with bounded concurrency
+  const queue = [...PRECACHE_URLS];
+  const workerCount = Math.min(4, queue.length);
   await Promise.allSettled(
-    PRECACHE_URLS.map((assetUrl) =>
-      cacheUrlResilient(cache, assetUrl, PRECACHE_FETCH_TIMEOUT_MS)
-    )
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0) {
+        const assetUrl = queue.shift();
+        if (!assetUrl) break;
+        await cacheUrlResilient(cache, assetUrl, PRECACHE_FETCH_TIMEOUT_MS);
+      }
+    })
   );
 }
 
@@ -306,14 +312,16 @@ async function respondWithRangeSupport(request, fullResponse) {
     return fullResponse;
   }
 
-  const buffer = await fullResponse.arrayBuffer();
-  const total = buffer.byteLength;
+  const contentType =
+    fullResponse.headers.get("Content-Type") || "audio/mpeg";
+  const blob = await fullResponse.blob();
+  const total = blob.size;
   const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
   if (!match) {
-    return new Response(buffer, {
+    return new Response(blob, {
       status: 200,
       headers: {
-        "Content-Type": fullResponse.headers.get("Content-Type") || "audio/mpeg",
+        "Content-Type": contentType,
         "Content-Length": String(total),
         "Accept-Ranges": "bytes",
       },
@@ -323,15 +331,15 @@ async function respondWithRangeSupport(request, fullResponse) {
   const start = Math.min(Number.parseInt(match[1], 10), Math.max(0, total - 1));
   const rawEnd = match[2] ? Number.parseInt(match[2], 10) : total - 1;
   const end = Math.min(Math.max(start, rawEnd), Math.max(0, total - 1));
-  const slice = buffer.slice(start, end + 1);
+  const slice = blob.slice(start, end + 1, contentType);
 
   return new Response(slice, {
     status: 206,
     statusText: "Partial Content",
     headers: {
-      "Content-Type": fullResponse.headers.get("Content-Type") || "audio/mpeg",
+      "Content-Type": contentType,
       "Content-Range": `bytes ${start}-${end}/${total}`,
-      "Content-Length": String(slice.byteLength),
+      "Content-Length": String(slice.size),
       "Accept-Ranges": "bytes",
     },
   });
@@ -396,13 +404,33 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // User-downloaded offline guided audio: strictly read from bodhi-user-audio-v1 with Blob.slice() Range 206 support
+  if (
+    url.origin === self.location.origin &&
+    url.pathname.startsWith("/_bodhi_offline_audio/")
+  ) {
+    event.respondWith(
+      (async () => {
+        const userCache = await caches.open(USER_AUDIO_CACHE_NAME);
+        const cached = await userCache.match(url.pathname);
+        if (!cached) {
+          return new Response("Offline audio not found", {
+            status: 404,
+            headers: { "Content-Type": "text/plain" },
+          });
+        }
+        return respondWithRangeSupport(request, cached.clone());
+      })()
+    );
+    return;
+  }
+
   // Local audio samples: Cache-First with HTTP 206 Range support (required for iOS Safari offline <audio>)
   if (url.origin === self.location.origin && url.pathname.startsWith("/audio/")) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
-        let fullResponse =
-          (await cache.match(url.pathname)) || (await caches.match(url.pathname));
+        let fullResponse = await cache.match(url.pathname);
         if (!fullResponse) {
           const networkResponse = await fetch(url.pathname);
           if (networkResponse.ok) {
@@ -416,7 +444,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable Next.js build assets & local icons: Cache-First with network fill
+  // Immutable Next.js build assets & local icons: Cache-First scoped strictly to CACHE_NAME
   if (
     url.origin === self.location.origin &&
     (url.pathname.startsWith("/_next/static/") ||
@@ -425,43 +453,16 @@ self.addEventListener("fetch", (event) => {
       url.pathname === "/favicon.ico")
   ) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(request);
         if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy));
-          }
-          return response;
-        });
-      })
-    );
-    return;
-  }
-
-  // Google Fonts assets: Stale-While-Revalidate so offline typography stays intact
-  if (
-    url.hostname === "fonts.googleapis.com" ||
-    url.hostname === "fonts.gstatic.com"
-  ) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (response.ok) {
-              const copy = response.clone();
-              void caches
-                .open(CACHE_NAME)
-                .then((cache) => cache.put(request, copy));
-            }
-            return response;
-          })
-          .catch(() => cached);
-
-        return cached || networkFetch;
-      })
+        const response = await fetch(request);
+        if (response.ok) {
+          void cache.put(request, response.clone());
+        }
+        return response;
+      })()
     );
   }
 });

@@ -3,7 +3,9 @@ import React, { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import { MAX_PLAYLIST_NAME_LENGTH } from "@bodhi/core/tracks/playlists";
 import type {
@@ -42,6 +45,7 @@ export function AddToPlaylistModal({
 }: AddToPlaylistModalProps) {
   const { colors } = useBodhiTheme();
   const { m } = useBodhiI18n();
+  const insets = useSafeAreaInsets();
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -97,33 +101,42 @@ export function AddToPlaylistModal({
       transparent
       onRequestClose={onClose}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-          onPress={(event) => event.stopPropagation()}
-        >
-          <View style={styles.header}>
-            <View style={styles.headerMeta}>
-              <Text style={[styles.title, { color: colors.foreground }]}>
-                {m.guided.playlists.addToPlaylistTitle}
-              </Text>
-              <Text
-                style={[styles.subtitle, { color: colors.foregroundMuted }]}
-                numberOfLines={1}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <Pressable style={styles.backdrop} onPress={onClose}>
+          <Pressable
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                paddingBottom: Math.max(20, insets.bottom + 12),
+              },
+            ]}
+            onPress={(event) => event.stopPropagation()}
+          >
+            <View style={styles.header}>
+              <View style={styles.headerMeta}>
+                <Text style={[styles.title, { color: colors.foreground }]}>
+                  {m.guided.playlists.addToPlaylistTitle}
+                </Text>
+                <Text
+                  style={[styles.subtitle, { color: colors.foregroundMuted }]}
+                  numberOfLines={1}
+                >
+                  {track.title}
+                </Text>
+              </View>
+              <Pressable
+                onPress={onClose}
+                hitSlop={10}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
               >
-                {track.title}
-              </Text>
+                <X size={16} color={colors.foreground} />
+              </Pressable>
             </View>
-            <Pressable
-              onPress={onClose}
-              style={[styles.closeBtn, { backgroundColor: colors.surfaceMuted }]}
-            >
-              <X size={16} color={colors.foreground} />
-            </Pressable>
-          </View>
 
           <ScrollView style={styles.listScroll} contentContainerStyle={styles.list}>
             {playlists.map((playlist) => {
@@ -175,7 +188,7 @@ export function AddToPlaylistModal({
                     {isBusy ? (
                       <ActivityIndicator size="small" color={colors.accent} />
                     ) : isIn ? (
-                      <Check size={12} color="#ffffff" />
+                      <Check size={12} color={colors.accentForeground} />
                     ) : null}
                   </View>
                 </Pressable>
@@ -215,15 +228,19 @@ export function AddToPlaylistModal({
                 ]}
               >
                 {creating ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator
+                    color={colors.accentForeground}
+                    size="small"
+                  />
                 ) : (
-                  <Plus size={16} color="#ffffff" />
+                  <Plus size={16} color={colors.accentForeground} />
                 )}
               </Pressable>
             </View>
           </View>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

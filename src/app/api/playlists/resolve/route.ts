@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
-import { authErrorResponse, requireUser } from "@/lib/auth";
+import { privateJson, readJsonBody } from "@/lib/api-helpers";
+import { authErrorResponse, requireUserId } from "@/lib/auth";
 import { resolveExternalPlaylist } from "@/lib/tracks/playlist-resolver";
 import {
   MAX_EXTERNAL_PLAYLIST_IMPORT_TRACKS,
@@ -13,12 +13,12 @@ const resolvePlaylistSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    await requireUser();
-    const body = await request.json();
+    await requireUserId();
+    const body = await readJsonBody(request);
     const parsed = resolvePlaylistSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
+      return privateJson(
         { error: parsed.error.issues[0]?.message ?? "Invalid URL" },
         { status: 400 }
       );
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
     const parsedUrl = parsePlaylistUrl(parsed.data.url);
     if (!parsedUrl) {
-      return NextResponse.json(
+      return privateJson(
         {
           error:
             "Unsupported playlist URL. Paste a public YouTube playlist or SoundCloud set link.",
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       MAX_EXTERNAL_PLAYLIST_IMPORT_TRACKS
     );
     if (!playlist || playlist.tracks.length === 0) {
-      return NextResponse.json(
+      return privateJson(
         {
           error:
             "Could not load playable tracks from this playlist. Make sure the playlist is public.",
@@ -49,12 +49,12 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ playlist });
+    return privateJson({ playlist });
   } catch (err) {
     const authRes = authErrorResponse(err);
     if (authRes) return authRes;
     console.error("[api/playlists/resolve] POST error:", err);
-    return NextResponse.json(
+    return privateJson(
       { error: "Failed to resolve external playlist" },
       { status: 500 }
     );

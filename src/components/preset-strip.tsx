@@ -87,7 +87,11 @@ export function PresetStrip({
               <button
                 type="button"
                 onClick={() => onApply(preset)}
-                title={formatPresetSummary(preset.preferences)}
+                title={formatPresetSummary(preset.preferences, {
+                  openLabel: m.timer.subModeOpen,
+                  ambientLabel: m.sounds.ambient[preset.preferences.ambientSound],
+                  everyMinutes: m.timer.everyMinutes,
+                })}
                 className="inline-flex items-center gap-1.5 pr-1"
               >
                 <Bookmark className="h-3 w-3 shrink-0 opacity-75" />
@@ -157,7 +161,7 @@ export function PresetStrip({
             placeholder={m.presets.placeholder}
             value={nameDraft}
             onChange={(event) => setNameDraft(event.target.value)}
-            className="h-8 min-w-0 flex-1 rounded-lg bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70"
+            className="h-8 min-w-0 flex-1 rounded-lg bg-[var(--background)] px-2.5 text-base sm:text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--foreground-muted)]/70"
           />
           <button
             type="button"
@@ -173,7 +177,7 @@ export function PresetStrip({
           <button
             type="submit"
             disabled={isSaving || !sanitizePresetName(nameDraft)}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[#fcfaf6] disabled:opacity-45 dark:text-[#151917]"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-foreground)] disabled:opacity-45"
           >
             {isSaving ? (
               <Loader2 className="h-3 w-3 animate-spin" />

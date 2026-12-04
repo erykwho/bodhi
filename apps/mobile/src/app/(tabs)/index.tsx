@@ -3,9 +3,10 @@ import { useFocusEffect } from "expo-router";
 import {
   BookmarkPlus,
   EyeOff,
-  Home,
+  Minus,
   Pause,
   Play,
+  Plus,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -28,13 +29,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  getAmbientSoundOption,
-  getBellSoundOption,
-} from "@bodhi/core/audio/sounds";
+import type { MeditationSessionItem } from "@bodhi/core/history/types";
 import { MIN_SAVEABLE_EARLY_STOP_SECONDS } from "@bodhi/core/history/stats";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import {
+  clampDurationMinutes,
   computeIntervalBellIndex,
   computeOpenEndedIntervalBellIndex,
   formatElapsedDisplay,
@@ -55,6 +54,7 @@ import {
 import { BreathingView } from "../../components/breathing/BreathingView";
 import { AppHeader } from "../../components/common/AppHeader";
 import { EarlyFinishCard } from "../../components/common/EarlyFinishCard";
+import { SessionCompleteCard } from "../../components/common/SessionCompleteCard";
 import { SwipeableTabView } from "../../components/common/SwipeableTabView";
 import { ZenDimOverlay } from "../../components/common/ZenDimOverlay";
 import { PracticeDial } from "../../components/timer/PracticeDial";
@@ -101,6 +101,8 @@ export default function TimerTabScreen() {
   const [presetNameInput, setPresetNameInput] = useState("");
   const [isEditingDuration, setIsEditingDuration] = useState(false);
   const [durationDraft, setDurationDraft] = useState("");
+  const [completedSession, setCompletedSession] =
+    useState<MeditationSessionItem | null>(null);
 
   const startEpochRef = useRef<number>(0);
   const warmupEndEpochRef = useRef<number>(0);
@@ -125,9 +127,10 @@ export default function TimerTabScreen() {
   }, []);
 
   const completeSession = useCallback(
-    async (completed: boolean, actualSec: number) => {
+    async (completed: boolean, actualSec: number, note: string | null = null) => {
       stopPracticeAudio();
       setZenDim(false);
+      setCompletedSession(null);
       setPhase("completed");
       triggerSuccessHaptic();
       nativeAudioEngine.playBellStrikes(
@@ -136,13 +139,15 @@ export default function TimerTabScreen() {
         prefs.bellVolume
       );
 
-      await saveSession({
+      const saved = await saveSession({
         mode: "TIMER",
         plannedDurationSec: prefs.openEnded ? null : prefs.durationMinutes * 60,
         actualDurationSec: Math.max(1, actualSec),
         completed,
+        note,
         startedAt: sessionStartedIsoRef.current || undefined,
       });
+      setCompletedSession(saved);
     },
     [
       prefs.bellVolume,
@@ -176,8 +181,8 @@ export default function TimerTabScreen() {
       }
       nativeAudioEngine.updateLockScreen({
         title: prefs.openEnded
-          ? "Open Meditation"
-          : `Meditation · ${effectiveDurationMinutes}m`,
+          ? m.timer.openDuration
+          : `${m.nav.timer} · ${effectiveDurationMinutes}m`,
         durationSec: prefs.openEnded
           ? undefined
           : effectiveDurationMinutes * 60,
@@ -186,6 +191,8 @@ export default function TimerTabScreen() {
       });
     },
     [
+      m.nav.timer,
+      m.timer.openDuration,
       prefs.ambientSound,
       prefs.ambientVolume,
       prefs.bellVolume,
@@ -240,10 +247,11 @@ export default function TimerTabScreen() {
   const handlePause = () => {
     setPhase("paused");
     nativeAudioEngine.stopAmbient(0.3);
+    nativeAudioEngine.stopBackgroundKeepAlive();
     nativeAudioEngine.updateLockScreen({
       title: prefs.openEnded
-        ? "Open Meditation"
-        : `Meditation · ${prefs.durationMinutes}m`,
+        ? m.timer.openDuration
+        : `${m.nav.timer} · ${prefs.durationMinutes}m`,
       elapsedSec: Math.floor(elapsedMs / 1000),
       state: "paused",
     });
@@ -259,8 +267,8 @@ export default function TimerTabScreen() {
     }
     nativeAudioEngine.updateLockScreen({
       title: prefs.openEnded
-        ? "Open Meditation"
-        : `Meditation · ${prefs.durationMinutes}m`,
+        ? m.timer.openDuration
+        : `${m.nav.timer} · ${prefs.durationMinutes}m`,
       durationSec: prefs.openEnded ? undefined : prefs.durationMinutes * 60,
       elapsedSec: Math.floor(elapsedMs / 1000),
       state: "playing",
@@ -302,7 +310,9 @@ export default function TimerTabScreen() {
       }
 
       const elapsed = Math.max(0, now - startEpochRef.current);
-      setElapsedMs(elapsed);
+      // Quantize UI state to whole seconds so React re-renders ~1 Hz while the
+      // 150ms loop keeps bells and completion timing precise.
+      setElapsedMs(Math.floor(elapsed / 1000) * 1000);
 
       if (prefs.openEnded) {
         if (prefs.intervalEnabled) {
@@ -320,7 +330,7 @@ export default function TimerTabScreen() {
         }
       } else {
         const rem = Math.max(0, totalPlannedMs - elapsed);
-        setRemainingMs(rem);
+        setRemainingMs(Math.ceil(rem / 1000) * 1000);
 
         if (prefs.intervalEnabled && rem > 0) {
           const idx = computeIntervalBellIndex(
@@ -407,9 +417,35 @@ export default function TimerTabScreen() {
   const dialSecondary =
     phase === "warmup"
       ? m.timer.phasePrepare
-      : prefs.ambientSound !== "silence"
-        ? getAmbientSoundOption(prefs.ambientSound).name
-        : getBellSoundOption(prefs.startBell).name;
+      : phase === "idle" && prefs.openEnded
+        ? m.timer.openSubtitle
+        : prefs.ambientSound !== "silence"
+          ? m.sounds.ambient[prefs.ambientSound]
+          : m.sounds.bells[prefs.startBell];
+
+  const resetToIdle = useCallback(
+    (stopAudio = false) => {
+      // Leaving the completion view keeps closing bell strikes ringing;
+      // discarding an active session stops all practice audio.
+      if (stopAudio) stopPracticeAudio();
+      setCompletedSession(null);
+      setPhase("idle");
+      setElapsedMs(0);
+      setRemainingMs(totalPlannedMs);
+    },
+    [stopPracticeAudio, totalPlannedMs]
+  );
+
+  const stepDuration = (delta: number) => {
+    if (phase !== "idle" || prefs.openEnded) return;
+    const next = clampDurationMinutes(prefs.durationMinutes + delta);
+    if (next === prefs.durationMinutes) return;
+    triggerSelectionHaptic();
+    skipDurationBlurCommitRef.current = true;
+    setIsEditingDuration(false);
+    updatePrefs({ durationMinutes: next });
+    setRemainingMs(next * 60 * 1000);
+  };
 
   // Android Back guard: wake Zen Dim -> EarlyFinishCard -> sub-mode back to timer
   useFocusEffect(
@@ -431,10 +467,7 @@ export default function TimerTabScreen() {
           return true;
         }
         if (phase === "completed") {
-          stopPracticeAudio();
-          setPhase("idle");
-          setElapsedMs(0);
-          setRemainingMs(totalPlannedMs);
+          resetToIdle();
           return true;
         }
         if (subMode !== "timer") {
@@ -448,12 +481,11 @@ export default function TimerTabScreen() {
       handleFinishTap,
       isBreathingActive,
       phase,
+      resetToIdle,
       showEarlyFinish,
       soundSheetOpen,
-      stopPracticeAudio,
       subMode,
       switchSubMode,
-      totalPlannedMs,
       zenDim,
     ])
   );
@@ -531,11 +563,42 @@ export default function TimerTabScreen() {
             />
           ) : (
           <View style={styles.timerContainer}>
+            {phase === "idle" && !prefs.openEnded ? (
+              <>
+                <Pressable
+                  onPress={() => stepDuration(-1)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.timer.decreaseDurationAria}
+                  style={[
+                    styles.stepperBtn,
+                    styles.stepperLeft,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Minus size={16} color={colors.foreground} />
+                </Pressable>
+                <Pressable
+                  onPress={() => stepDuration(1)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.timer.increaseDurationAria}
+                  style={[
+                    styles.stepperBtn,
+                    styles.stepperRight,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Plus size={16} color={colors.foreground} />
+                </Pressable>
+              </>
+            ) : null}
             <PracticeDial
               progress={dialProgress}
               primaryText={dialPrimary}
               secondaryText={dialSecondary}
               accentTone={phase === "warmup" ? "amber" : "sage"}
+              smoothMs={phase === "running" ? 1000 : 0}
               editable={phase === "idle" && !prefs.openEnded}
               isEditing={isEditingDuration && phase === "idle" && !prefs.openEnded}
               editValue={durationDraft}
@@ -587,7 +650,11 @@ export default function TimerTabScreen() {
                       <Text
                         style={[
                           styles.durationText,
-                          { color: active ? "#ffffff" : colors.foreground },
+                          {
+                            color: active
+                              ? colors.accentForeground
+                              : colors.foreground,
+                          },
                         ]}
                       >
                         {mins}m
@@ -605,8 +672,17 @@ export default function TimerTabScreen() {
                   onPress={handleBegin}
                   style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
                 >
-                  <Play size={18} color="#ffffff" fill="#ffffff" />
-                  <Text style={styles.primaryBtnText}>
+                  <Play
+                    size={18}
+                    color={colors.accentForeground}
+                    fill={colors.accentForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {m.timer.beginSession}
                   </Text>
                 </Pressable>
@@ -628,8 +704,8 @@ export default function TimerTabScreen() {
                   <Text
                     style={[styles.soundBtnText, { color: colors.foreground }]}
                   >
-                    {getBellSoundOption(prefs.startBell).name} ·{" "}
-                    {getAmbientSoundOption(prefs.ambientSound).name}
+                    {m.sounds.bells[prefs.startBell]} ·{" "}
+                    {m.sounds.ambient[prefs.ambientSound]}
                     {prefs.endBellStrikes === 3 ? " · 3×" : ""}
                   </Text>
                 </Pressable>
@@ -643,10 +719,17 @@ export default function TimerTabScreen() {
                         { color: colors.foregroundMuted },
                       ]}
                     >
-                      Presets
+                      {m.presets.heading}
                     </Text>
                     <Pressable
                       onPress={() => setSavingPreset((s) => !s)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        savingPreset
+                          ? m.presets.cancelSavingAria
+                          : m.presets.savePreset
+                      }
                       style={styles.savePresetTrigger}
                     >
                       <BookmarkPlus size={14} color={colors.accent} />
@@ -656,7 +739,7 @@ export default function TimerTabScreen() {
                           { color: colors.accent },
                         ]}
                       >
-                        Save
+                        {savingPreset ? m.common.cancel : m.common.save}
                       </Text>
                     </Pressable>
                   </View>
@@ -666,7 +749,10 @@ export default function TimerTabScreen() {
                       <TextInput
                         value={presetNameInput}
                         onChangeText={setPresetNameInput}
-                        placeholder="Preset name (e.g. Morning Zen)"
+                        placeholder={m.presets.placeholder}
+                        maxLength={40}
+                        returnKeyType="done"
+                        onSubmitEditing={() => void handleSavePreset()}
                         placeholderTextColor={colors.foregroundMuted}
                         style={[
                           styles.presetInput,
@@ -684,7 +770,14 @@ export default function TimerTabScreen() {
                           { backgroundColor: colors.accent },
                         ]}
                       >
-                        <Text style={styles.saveConfirmText}>Save</Text>
+                        <Text
+                          style={[
+                            styles.saveConfirmText,
+                            { color: colors.accentForeground },
+                          ]}
+                        >
+                          {m.common.save}
+                        </Text>
                       </Pressable>
                     </View>
                   ) : null}
@@ -697,6 +790,20 @@ export default function TimerTabScreen() {
                     >
                       {presets.map((preset) => {
                         const active = doesPresetMatchPreferences(preset, prefs);
+                        const confirmDeletePreset = () => {
+                          Alert.alert(
+                            m.presets.deleteConfirmTitle,
+                            m.presets.deleteConfirmBody(preset.name),
+                            [
+                              { text: m.common.cancel, style: "cancel" },
+                              {
+                                text: m.common.delete,
+                                style: "destructive",
+                                onPress: () => void deletePreset(preset.id),
+                              },
+                            ]
+                          );
+                        };
                         return (
                           <Pressable
                             key={preset.id}
@@ -712,20 +819,7 @@ export default function TimerTabScreen() {
                                 preset.preferences.openEnded ? "open" : "timer"
                               );
                             }}
-                            onLongPress={() => {
-                              Alert.alert(
-                                "Delete Preset",
-                                `Remove "${preset.name}"?`,
-                                [
-                                  { text: "Cancel", style: "cancel" },
-                                  {
-                                    text: "Delete",
-                                    style: "destructive",
-                                    onPress: () => void deletePreset(preset.id),
-                                  },
-                                ]
-                              );
-                            }}
+                            onLongPress={confirmDeletePreset}
                             style={[
                               styles.presetChip,
                               {
@@ -753,12 +847,19 @@ export default function TimerTabScreen() {
                                   { color: colors.foregroundMuted },
                                 ]}
                               >
-                                {formatPresetSummary(preset.preferences)}
+                                {formatPresetSummary(preset.preferences, {
+                                  openLabel: m.timer.subModeOpen,
+                                  ambientLabel:
+                                    m.sounds.ambient[preset.preferences.ambientSound],
+                                  everyMinutes: m.timer.everyMinutes,
+                                })}
                               </Text>
                             </View>
                             <Pressable
-                              onPress={() => void deletePreset(preset.id)}
+                              onPress={confirmDeletePreset}
                               hitSlop={8}
+                              accessibilityRole="button"
+                              accessibilityLabel={m.presets.deletePresetAria(preset.name)}
                             >
                               <Trash2 size={13} color={colors.foregroundMuted} />
                             </Pressable>
@@ -770,17 +871,15 @@ export default function TimerTabScreen() {
                 </View>
               </View>
             ) : phase === "completed" ? (
-              <Pressable
-                onPress={() => {
-                  setPhase("idle");
-                  setElapsedMs(0);
-                  setRemainingMs(totalPlannedMs);
+              <SessionCompleteCard
+                key={completedSession?.id ?? "unsaved"}
+                session={completedSession}
+                onRepeat={() => {
+                  resetToIdle(true);
+                  handleBegin();
                 }}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-              >
-                <Home size={18} color="#ffffff" />
-                <Text style={styles.primaryBtnText}>{m.timer.backToHome}</Text>
-              </Pressable>
+                onDone={() => resetToIdle()}
+              />
             ) : (
               <View style={styles.activeActions}>
                 {phase !== "warmup" ? (
@@ -792,11 +891,20 @@ export default function TimerTabScreen() {
                     ]}
                   >
                     {phase === "running" ? (
-                      <Pause size={18} color="#ffffff" />
+                      <Pause size={18} color={colors.accentForeground} />
                     ) : (
-                      <Play size={18} color="#ffffff" fill="#ffffff" />
+                      <Play
+                        size={18}
+                        color={colors.accentForeground}
+                        fill={colors.accentForeground}
+                      />
                     )}
-                    <Text style={styles.primaryBtnText}>
+                    <Text
+                      style={[
+                        styles.primaryBtnText,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
                       {phase === "running" ? m.timer.pause : m.timer.resume}
                     </Text>
                   </Pressable>
@@ -869,16 +977,13 @@ export default function TimerTabScreen() {
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(elapsedMs)}
         canSave={Boolean(user)}
-        onSave={() => {
+        onSave={(note) => {
           setShowEarlyFinish(false);
-          void completeSession(false, Math.floor(elapsedMs / 1000));
+          void completeSession(false, Math.floor(elapsedMs / 1000), note);
         }}
         onDiscard={() => {
           setShowEarlyFinish(false);
-          stopPracticeAudio();
-          setPhase("idle");
-          setElapsedMs(0);
-          setRemainingMs(totalPlannedMs);
+          resetToIdle(true);
         }}
         onResume={() => {
           setShowEarlyFinish(false);
@@ -916,6 +1021,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 18,
   },
+  stepperBtn: {
+    position: "absolute",
+    top: 124 - 18,
+    zIndex: 1,
+    width: 36,
+    height: 36,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperLeft: { left: 0 },
+  stepperRight: { right: 0 },
   presetRow: {
     flexDirection: "row",
     justifyContent: "center",
@@ -943,7 +1061,7 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     borderRadius: BODHI_RADIUS.full,
   },
-  primaryBtnText: { color: "#ffffff", fontSize: 16, fontWeight: "600" },
+  primaryBtnText: { fontSize: 16, fontWeight: "600" },
   soundBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -993,7 +1111,7 @@ const styles = StyleSheet.create({
     borderRadius: BODHI_RADIUS.full,
     justifyContent: "center",
   },
-  saveConfirmText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
+  saveConfirmText: { fontSize: 13, fontWeight: "600" },
   presetScroll: { gap: 8, paddingVertical: 2 },
   presetChip: {
     flexDirection: "row",

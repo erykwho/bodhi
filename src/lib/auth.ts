@@ -18,7 +18,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
 
       const email = user.email!.toLowerCase();
-      await prisma.user.upsert({
+      const dbUser = await prisma.user.upsert({
         where: { email },
         update: {
           name: user.name ?? undefined,
@@ -29,12 +29,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           name: user.name ?? null,
           image: user.image ?? null,
         },
+        select: { id: true },
       });
 
+      user.id = dbUser.id;
       return true;
     },
     async jwt({ token, user }) {
-      if (user?.email) {
+      if (user?.id) {
+        token.userId = user.id;
+      } else if (user?.email) {
         const dbUser = await prisma.user.findUnique({
           where: { email: user.email.toLowerCase() },
           select: { id: true },
@@ -72,24 +76,21 @@ export async function getOptionalSessionUser(): Promise<SessionUserSummary | nul
 
   try {
     const session = await auth();
+    const sessionUserId = session?.user?.id;
     const email = session?.user?.email?.toLowerCase();
-    if (!email) return null;
+    if (!sessionUserId && !email) return null;
 
-    const dbUser = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, email: true, name: true, image: true },
-    });
+    const dbUser = sessionUserId
+      ? await prisma.user.findUnique({
+          where: { id: sessionUserId },
+          select: { id: true, email: true, name: true, image: true },
+        })
+      : await prisma.user.findUnique({
+          where: { email: email! },
+          select: { id: true, email: true, name: true, image: true },
+        });
 
-    if (dbUser) return dbUser;
-
-    return await prisma.user.create({
-      data: {
-        email,
-        name: session?.user?.name ?? null,
-        image: session?.user?.image ?? null,
-      },
-      select: { id: true, email: true, name: true, image: true },
-    });
+    return dbUser ?? null;
   } catch {
     return null;
   }
@@ -102,6 +103,68 @@ async function readAuthorizationHeader(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Lightweight tenant check for routes that only need the verified `user.id`.
+ * Fails closed (`UNAUTHORIZED`) when the referenced user row no longer exists.
+ */
+export async function requireUserId(): Promise<{ id: string }> {
+  if (!process.env.AUTH_SECRET?.trim() || !process.env.DATABASE_URL?.trim()) {
+    throw new Error("AUTH_NOT_CONFIGURED");
+  }
+
+  // 1. Native Mobile Bearer JWT authentication (fail closed if header is present)
+  const authHeader = await readAuthorizationHeader();
+  if (authHeader?.trim()) {
+    const bearerToken = extractBearerToken(authHeader);
+    if (!bearerToken) {
+      throw new Error("UNAUTHORIZED");
+    }
+
+    const payload = await verifyMobileAccessToken(bearerToken);
+    if (!payload) {
+      throw new Error("UNAUTHORIZED");
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true },
+    });
+    if (!dbUser) {
+      throw new Error("UNAUTHORIZED");
+    }
+
+    return dbUser;
+  }
+
+  // 2. Web Auth.js cookie session authentication
+  if (!isAuthConfigured()) {
+    throw new Error("AUTH_NOT_CONFIGURED");
+  }
+
+  const session = await auth();
+  const sessionUserId = session?.user?.id;
+  const email = session?.user?.email?.toLowerCase();
+  if (!sessionUserId && !email) {
+    throw new Error("UNAUTHORIZED");
+  }
+
+  const dbUser = sessionUserId
+    ? await prisma.user.findUnique({
+        where: { id: sessionUserId },
+        select: { id: true },
+      })
+    : await prisma.user.findUnique({
+        where: { email: email! },
+        select: { id: true },
+      });
+
+  if (!dbUser) {
+    throw new Error("UNAUTHORIZED");
+  }
+
+  return dbUser;
 }
 
 export async function requireUser() {
@@ -143,18 +206,12 @@ export async function requireUser() {
     throw new Error("UNAUTHORIZED");
   }
 
-  let dbUser = await prisma.user.findUnique({
+  const dbUser = await prisma.user.findUnique({
     where: { email },
   });
 
   if (!dbUser) {
-    dbUser = await prisma.user.create({
-      data: {
-        email,
-        name: session?.user?.name ?? null,
-        image: session?.user?.image ?? null,
-      },
-    });
+    throw new Error("UNAUTHORIZED");
   }
 
   return dbUser;
@@ -163,12 +220,15 @@ export async function requireUser() {
 export function authErrorResponse(err: unknown): NextResponse | null {
   if (!(err instanceof Error)) return null;
   if (err.message === "UNAUTHORIZED") {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Not authenticated" },
+      { status: 401, headers: { "Cache-Control": "private, no-store" } }
+    );
   }
   if (err.message === "AUTH_NOT_CONFIGURED") {
     return NextResponse.json(
       { error: "Authentication and database are not configured yet" },
-      { status: 503 }
+      { status: 503, headers: { "Cache-Control": "private, no-store" } }
     );
   }
   return null;

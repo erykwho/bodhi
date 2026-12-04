@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useSyncExternalStore,
 } from "react";
 
@@ -21,18 +22,51 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const listeners = new Set<() => void>();
+let memoryThemeOverride: Theme | null = null;
 
 function emitChange() {
   listeners.forEach((listener) => listener());
 }
 
+function getStoredTheme(): Theme | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "dark" || stored === "light" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function getSystemTheme(): Theme {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return "light";
+  }
+  try {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function persistTheme(next: Theme): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    memoryThemeOverride = null;
+  } catch {
+    // Restricted WebViews / private mode: keep theme toggle working in memory
+    memoryThemeOverride = next;
+  }
+}
+
 function getClientTheme(): Theme {
-  if (typeof window === "undefined") return "light";
-  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  if (stored === "dark" || stored === "light") return stored;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+  return getStoredTheme() ?? memoryThemeOverride ?? getSystemTheme();
 }
 
 function getServerTheme(): Theme {
@@ -41,15 +75,46 @@ function getServerTheme(): Theme {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+
   const handleStorage = (event: StorageEvent) => {
     if (event.key === THEME_STORAGE_KEY) {
-      emitChange();
+      memoryThemeOverride = null;
+      listener();
     }
   };
+
+  const handleMediaChange = () => {
+    if (getStoredTheme() === null && memoryThemeOverride === null) {
+      listener();
+    }
+  };
+
   window.addEventListener("storage", handleStorage);
+
+  let mediaQuery: MediaQueryList | null = null;
+  if (typeof window.matchMedia === "function") {
+    try {
+      mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      if (typeof mediaQuery.addEventListener === "function") {
+        mediaQuery.addEventListener("change", handleMediaChange);
+      } else if (typeof mediaQuery.addListener === "function") {
+        mediaQuery.addListener(handleMediaChange);
+      }
+    } catch {
+      mediaQuery = null;
+    }
+  }
+
   return () => {
     listeners.delete(listener);
     window.removeEventListener("storage", handleStorage);
+    if (mediaQuery) {
+      if (typeof mediaQuery.removeEventListener === "function") {
+        mediaQuery.removeEventListener("change", handleMediaChange);
+      } else if (typeof mediaQuery.removeListener === "function") {
+        mediaQuery.removeListener(handleMediaChange);
+      }
+    }
   };
 }
 
@@ -67,7 +132,7 @@ function applyThemeToDOM(theme: Theme) {
   if (metaThemeColor) {
     metaThemeColor.setAttribute(
       "content",
-      theme === "dark" ? "#151917" : "#4A6B5D"
+      theme === "dark" ? "#151917" : "#f5f2eb"
     );
   }
 }
@@ -80,20 +145,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((next: Theme) => {
-    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    persistTheme(next);
     applyThemeToDOM(next);
     emitChange();
   }, []);
 
   const toggleTheme = useCallback(() => {
     const next: Theme = getClientTheme() === "dark" ? "light" : "dark";
-    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    persistTheme(next);
     applyThemeToDOM(next);
     emitChange();
   }, []);
 
+  const value = useMemo<ThemeContextValue>(
+    () => ({ theme, setTheme, toggleTheme }),
+    [setTheme, theme, toggleTheme]
+  );
+
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );
