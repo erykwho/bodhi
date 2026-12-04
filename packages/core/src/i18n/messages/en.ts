@@ -111,6 +111,9 @@ export const enMessages = {
     endStrikesThree: "3×",
   },
   presets: {
+    heading: "Presets",
+    deleteConfirmTitle: "Delete preset?",
+    deleteConfirmBody: (name: string) => `Remove "${name}" from your presets?`,
     savePreset: "Save preset",
     placeholder: "Preset name (e.g. Morning, Deep Focus)",
     cancelSavingAria: "Cancel saving preset",

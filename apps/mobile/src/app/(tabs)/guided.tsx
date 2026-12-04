@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Search,
   Star,
   Trash2,
   WifiOff,
@@ -47,9 +48,10 @@ import {
   resolvePlaylistTracks,
 } from "@bodhi/core/tracks/playlists";
 import {
+  SUGGESTED_TRACK_TAGS,
   isAudioStreamProvider,
+  normalizeTrackTags,
   parseTrackUrl,
-  TRACK_PROVIDER_LABELS,
 } from "@bodhi/core/tracks/providers";
 import {
   applyFavoriteToggle,
@@ -57,6 +59,10 @@ import {
   reorderItems,
   sortTracksWithFavoritesFirst,
 } from "@bodhi/core/tracks/reorder";
+import {
+  TRACK_SEARCH_MIN_TRACKS,
+  filterTracksBySearch,
+} from "@bodhi/core/tracks/search";
 import type {
   FavoriteTrackItem,
   TrackPlaylistItem,
@@ -114,6 +120,14 @@ export default function GuidedTracksScreen() {
   const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<string>(FILTER_ALL);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Inline track edit state
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editTrackTitle, setEditTrackTitle] = useState("");
+  const [editTrackTags, setEditTrackTags] = useState<string[]>([]);
+  const [editCustomTag, setEditCustomTag] = useState("");
+  const [savingTrackEdit, setSavingTrackEdit] = useState(false);
 
   // Add track state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -165,13 +179,31 @@ export default function GuidedTracksScreen() {
     return Array.from(tagSet);
   }, [sortedTracks]);
 
+  const showSearch = sortedTracks.length >= TRACK_SEARCH_MIN_TRACKS;
+  const effectiveSearch = showSearch ? searchQuery.trim() : "";
+  const isSearchActive = effectiveSearch.length > 0;
+
   const filteredTracks = useMemo(() => {
-    if (filter === FILTER_ALL) return sortedTracks;
+    let base = sortedTracks;
     if (filter === FILTER_FAVORITES) {
-      return sortedTracks.filter((t) => t.isFavorite);
+      base = sortedTracks.filter((t) => t.isFavorite);
+    } else if (filter !== FILTER_ALL) {
+      base = sortedTracks.filter((t) => t.tags.includes(filter));
     }
-    return sortedTracks.filter((t) => t.tags.includes(filter));
-  }, [filter, sortedTracks]);
+    return filterTracksBySearch(base, effectiveSearch);
+  }, [effectiveSearch, filter, sortedTracks]);
+
+  const hasBothFavoriteGroups = useMemo(() => {
+    if (filter === FILTER_FAVORITES) return false;
+    let hasFav = false;
+    let hasOther = false;
+    for (const t of filteredTracks) {
+      if (t.isFavorite) hasFav = true;
+      else hasOther = true;
+      if (hasFav && hasOther) return true;
+    }
+    return false;
+  }, [filter, filteredTracks]);
 
   const trackIndexById = useMemo(() => {
     const map = new Map<string, number>();
@@ -202,6 +234,45 @@ export default function GuidedTracksScreen() {
   }, [isOnline, playlistResolvedMap, playlists]);
 
   const detectedPlaylistUrl = parsePlaylistUrl(urlInput);
+
+  const startEditingTrack = (track: FavoriteTrackItem) => {
+    if (!isOnline) return;
+    triggerSelectionHaptic();
+    setEditingTrackId(track.id);
+    setEditTrackTitle(track.title);
+    setEditTrackTags(track.tags ?? []);
+    setEditCustomTag("");
+  };
+
+  const handleSaveTrackEdit = async (track: FavoriteTrackItem) => {
+    if (!isOnline || savingTrackEdit) return;
+    const trimmedTitle = editTrackTitle.trim();
+    if (!trimmedTitle) return;
+    const nextTags = normalizeTrackTags(
+      editCustomTag.trim() ? [...editTrackTags, editCustomTag] : editTrackTags
+    );
+    setSavingTrackEdit(true);
+    try {
+      const { track: updated } = await bodhiApi.updateTrack(track.id, {
+        title: trimmedTitle,
+        tags: nextTags,
+      });
+      setTracks((prev) => {
+        const next = sortTracksWithFavoritesFirst(
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+        if (user) writeCachedTracks(user.id, next);
+        return next;
+      });
+      setEditingTrackId(null);
+      setEditCustomTag("");
+      triggerSuccessHaptic();
+    } catch {
+      Alert.alert(m.common.edit, m.guided.errUpdateTrack);
+    } finally {
+      setSavingTrackEdit(false);
+    }
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -1046,7 +1117,7 @@ export default function GuidedTracksScreen() {
                         ]}
                         numberOfLines={1}
                       >
-                        {TRACK_PROVIDER_LABELS[track.provider]}
+                        {m.guided.providers[track.provider]}
                         {savedEntry
                           ? ` · Offline (${formatBytes(savedEntry.bytes)})`
                           : disabledOffline
@@ -1460,6 +1531,54 @@ export default function GuidedTracksScreen() {
         >
           {renderSubModeSelector()}
 
+          {!isOnline ? (
+            <View
+              style={[
+                styles.offlineBanner,
+                {
+                  backgroundColor: `${colors.warmAmber}18`,
+                  borderColor: `${colors.warmAmber}40`,
+                },
+              ]}
+            >
+              <WifiOff size={14} color={colors.warmAmber} />
+              <Text style={[styles.offlineBannerText, { color: colors.foreground }]}>
+                {m.guided.offlineShowingSaved}
+              </Text>
+            </View>
+          ) : null}
+
+          {showSearch ? (
+            <View
+              style={[
+                styles.searchRow,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Search size={15} color={colors.foregroundMuted} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={m.guided.searchPlaceholder}
+                placeholderTextColor={colors.foregroundMuted}
+                returnKeyType="search"
+                autoCorrect={false}
+                accessibilityLabel={m.guided.searchPlaceholder}
+                style={[styles.searchInput, { color: colors.foreground }]}
+              />
+              {searchQuery.length > 0 ? (
+                <Pressable
+                  onPress={() => setSearchQuery("")}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.guided.clearSearchAria}
+                >
+                  <X size={15} color={colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
           {/* Single-row Filter Bar + Add Trigger */}
           <View style={styles.topRow}>
             <ScrollView
@@ -1634,12 +1753,16 @@ export default function GuidedTracksScreen() {
               <Text
                 style={[styles.emptyBody, { color: colors.foregroundMuted }]}
               >
-                {m.guided.noTracksBody}
+                {sortedTracks.length === 0
+                  ? m.guided.noTracksBody
+                  : isSearchActive
+                    ? m.guided.noSearchMatchBody
+                    : m.guided.noTagMatchBody}
               </Text>
             </View>
           ) : (
             <View style={styles.list}>
-              {filteredTracks.map((track) => {
+              {filteredTracks.map((track, idx) => {
                 const savedEntry = offlineAudio[track.id];
                 const canOffline = isAudioStreamProvider(track.provider);
                 const fullIndex = trackIndexById.get(track.id) ?? -1;
@@ -1647,8 +1770,23 @@ export default function GuidedTracksScreen() {
                   sortedTracks,
                   fullIndex
                 );
+                const prevTrack = idx > 0 ? filteredTracks[idx - 1] : null;
+                const showDividerBefore =
+                  hasBothFavoriteGroups &&
+                  Boolean(prevTrack?.isFavorite) &&
+                  !track.isFavorite;
+                const isEditingTrack = editingTrackId === track.id;
 
                 return (
+                  <React.Fragment key={track.id}>
+                    {showDividerBefore ? (
+                      <View
+                        style={[
+                          styles.favoritesDivider,
+                          { backgroundColor: colors.border },
+                        ]}
+                      />
+                    ) : null}
                   <Pressable
                     key={track.id}
                     onPress={() =>
@@ -1698,10 +1836,10 @@ export default function GuidedTracksScreen() {
                           ]}
                           numberOfLines={1}
                         >
-                          {TRACK_PROVIDER_LABELS[track.provider]}
+                          {m.guided.providers[track.provider]}
                           {track.author ? ` · ${track.author}` : ""}
                           {savedEntry
-                            ? ` · Offline (${formatBytes(savedEntry.bytes)})`
+                            ? ` · ${m.guided.savedOfflineBadge(formatBytes(savedEntry.bytes))}`
                             : ""}
                         </Text>
                       </View>
@@ -1777,7 +1915,7 @@ export default function GuidedTracksScreen() {
                         </Pressable>
                       ) : null}
 
-                      {isOnline && filter === FILTER_ALL ? (
+                      {isOnline && filter === FILTER_ALL && !isSearchActive ? (
                         <View style={styles.reorderGroup}>
                           <Pressable
                             disabled={fullIndex <= groupRange.start}
@@ -1814,6 +1952,15 @@ export default function GuidedTracksScreen() {
                           </Pressable>
                           <Pressable
                             hitSlop={10}
+                            onPress={() => startEditingTrack(track)}
+                            accessibilityRole="button"
+                            accessibilityLabel={m.common.edit}
+                            style={styles.iconMini}
+                          >
+                            <Pencil size={14} color={colors.foregroundMuted} />
+                          </Pressable>
+                          <Pressable
+                            hitSlop={10}
                             onPress={() => handleDeleteTrack(track)}
                             style={styles.iconMini}
                           >
@@ -1822,7 +1969,132 @@ export default function GuidedTracksScreen() {
                         </View>
                       ) : null}
                     </View>
+
+                    {isEditingTrack ? (
+                      <View
+                        style={[
+                          styles.editTrackPanel,
+                          { borderTopColor: colors.border },
+                        ]}
+                      >
+                        <TextInput
+                          value={editTrackTitle}
+                          onChangeText={setEditTrackTitle}
+                          placeholder={m.guided.editTrackTitlePlaceholder}
+                          placeholderTextColor={colors.foregroundMuted}
+                          maxLength={160}
+                          style={[
+                            styles.input,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                              color: colors.foreground,
+                            },
+                          ]}
+                        />
+                        <View style={styles.editTagWrap}>
+                          {SUGGESTED_TRACK_TAGS.map((tag) => {
+                            const selected = editTrackTags.includes(tag);
+                            return (
+                              <Pressable
+                                key={tag}
+                                onPress={() => {
+                                  triggerSelectionHaptic();
+                                  setEditTrackTags((prev) =>
+                                    prev.includes(tag)
+                                      ? prev.filter((item) => item !== tag)
+                                      : [...prev, tag]
+                                  );
+                                }}
+                                style={[
+                                  styles.editTagChip,
+                                  {
+                                    backgroundColor: selected
+                                      ? colors.accentSoft
+                                      : colors.surfaceMuted,
+                                    borderColor: selected
+                                      ? colors.accent
+                                      : "transparent",
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.editTagText,
+                                    {
+                                      color: selected
+                                        ? colors.accent
+                                        : colors.foregroundMuted,
+                                    },
+                                  ]}
+                                >
+                                  {tag}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                        <TextInput
+                          value={editCustomTag}
+                          onChangeText={setEditCustomTag}
+                          placeholder={m.guided.customTagPlaceholder}
+                          placeholderTextColor={colors.foregroundMuted}
+                          maxLength={32}
+                          style={[
+                            styles.input,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                              color: colors.foreground,
+                            },
+                          ]}
+                        />
+                        <View style={styles.editTrackActions}>
+                          <Pressable
+                            onPress={() => setEditingTrackId(null)}
+                            style={[
+                              styles.miniBtn,
+                              { backgroundColor: colors.surfaceMuted },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniBtnText,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {m.common.cancel}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={savingTrackEdit || !editTrackTitle.trim()}
+                            onPress={() => void handleSaveTrackEdit(track)}
+                            style={[
+                              styles.miniBtn,
+                              {
+                                backgroundColor: colors.accent,
+                                opacity:
+                                  savingTrackEdit || !editTrackTitle.trim()
+                                    ? 0.5
+                                    : 1,
+                              },
+                            ]}
+                          >
+                            <Check size={13} color={colors.accentForeground} />
+                            <Text
+                              style={[
+                                styles.miniBtnText,
+                                { color: colors.accentForeground },
+                              ]}
+                            >
+                              {m.common.save}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    ) : null}
                   </Pressable>
+                  </React.Fragment>
                 );
               })}
             </View>
@@ -1987,6 +2259,45 @@ const styles = StyleSheet.create({
   saveBtnText: { fontSize: 14, fontWeight: "600" },
   emptyList: { paddingVertical: 40, alignItems: "center", gap: 8 },
   list: { gap: 10 },
+  offlineBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: BODHI_RADIUS.md,
+    borderWidth: 1,
+  },
+  offlineBannerText: { fontSize: 12, fontWeight: "500", flex: 1 },
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: BODHI_RADIUS.full,
+    paddingHorizontal: 12,
+    height: 38,
+  },
+  searchInput: { flex: 1, fontSize: 13, padding: 0 },
+  favoritesDivider: { height: 1, marginVertical: 4 },
+  editTrackPanel: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
+    gap: 8,
+  },
+  editTagWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  editTagChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+  },
+  editTagText: { fontSize: 11, fontWeight: "600" },
+  editTrackActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 8,
+  },
   trackCard: {
     borderRadius: BODHI_RADIUS.lg,
     borderWidth: 1,

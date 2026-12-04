@@ -1,7 +1,15 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedProps,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { useBodhiTheme } from "../../state/ThemeContext";
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 interface PracticeDialProps {
   /** Progress in [0, 1] for ring stroke. */
@@ -15,6 +23,12 @@ interface PracticeDialProps {
   /** Optional subtle amber accent (e.g. during warm-up or retention). */
   accentTone?: "sage" | "amber";
   size?: number;
+  /**
+   * When > 0, ring progress is interpolated on the UI thread over this many
+   * milliseconds, so callers can update `progress` at ~1 Hz and still render a
+   * fluid ring. Backward jumps (resets) snap quickly.
+   */
+  smoothMs?: number;
   /** Enables tap-to-edit on the primary display when idle. */
   editable?: boolean;
   isEditing?: boolean;
@@ -35,6 +49,7 @@ export function PracticeDial({
   orbScale,
   accentTone = "sage",
   size = 248,
+  smoothMs = 0,
   editable = false,
   isEditing = false,
   editValue = "",
@@ -51,7 +66,25 @@ export function PracticeDial({
   const radius = (size - strokeWidth * 2) / 2;
   const circumference = 2 * Math.PI * radius;
   const clampedProgress = Math.min(1, Math.max(0, progress));
-  const strokeDashoffset = circumference * (1 - clampedProgress);
+  const animatedProgress = useSharedValue(clampedProgress);
+
+  useEffect(() => {
+    const current = animatedProgress.get();
+    if (smoothMs <= 0) {
+      animatedProgress.set(clampedProgress);
+      return;
+    }
+    animatedProgress.set(
+      withTiming(clampedProgress, {
+        duration: clampedProgress < current ? 250 : smoothMs,
+        easing: Easing.linear,
+      })
+    );
+  }, [animatedProgress, clampedProgress, smoothMs]);
+
+  const ringAnimatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: circumference * (1 - animatedProgress.get()),
+  }));
   const strokeColor =
     accentTone === "amber" ? colors.warmAmber : colors.accent;
 
@@ -82,7 +115,7 @@ export function PracticeDial({
           fill="none"
         />
 
-        <Circle
+        <AnimatedCircle
           cx={size / 2}
           cy={size / 2}
           r={radius}
@@ -90,7 +123,7 @@ export function PracticeDial({
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={strokeDashoffset}
+          animatedProps={ringAnimatedProps}
           rotation={-90}
           origin={`${size / 2}, ${size / 2}`}
           fill="none"

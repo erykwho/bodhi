@@ -246,7 +246,12 @@ export default function GuidedSessionPlayerScreen() {
   );
 
   const finishTrackSession = useCallback(
-    async (completed: boolean, actualSec: number, exitAfter = false) => {
+    async (
+      completed: boolean,
+      actualSec: number,
+      exitAfter = false,
+      note: string | null = null
+    ) => {
       if (!track || loggedCompletionRef.current) return;
       loggedCompletionRef.current = true;
 
@@ -272,6 +277,7 @@ export default function GuidedSessionPlayerScreen() {
           playerStatus.duration > 0 ? Math.round(playerStatus.duration) : null,
         actualDurationSec: Math.max(1, actualSec),
         completed,
+        note,
         startedAt: startedAtRef.current,
       });
 
@@ -905,9 +911,9 @@ export default function GuidedSessionPlayerScreen() {
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(currentSec * 1000)}
         canSave={Boolean(user)}
-        onSave={() => {
+        onSave={(note) => {
           setShowEarlyFinish(false);
-          void finishTrackSession(false, currentSec, true);
+          void finishTrackSession(false, currentSec, true, note);
         }}
         onDiscard={() => {
           setShowEarlyFinish(false);

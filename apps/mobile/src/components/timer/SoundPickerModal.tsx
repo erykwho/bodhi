@@ -1,4 +1,4 @@
-import { Bell, Volume2, X } from "lucide-react-native";
+import { Bell, Minus, Plus, Volume2, X } from "lucide-react-native";
 import React from "react";
 import {
   Modal,
@@ -17,6 +17,7 @@ import {
   type BellSoundId,
 } from "@bodhi/core/audio/sounds";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
+import { clampIntervalMinutes } from "@bodhi/core/timer/engine";
 import {
   BELL_STRIKE_OPTIONS,
   INTERVAL_PRESETS_MINUTES,
@@ -313,7 +314,48 @@ export function SoundPickerModal({
               />
             </View>
             {preferences.intervalEnabled ? (
-              <View style={styles.chipRow}>
+              <>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.subLabel, { color: colors.foregroundMuted }]}>
+                    {m.soundPicker.repeatEvery}
+                  </Text>
+                  <View style={styles.stepperRow}>
+                    <Pressable
+                      onPress={() => {
+                        const next = clampIntervalMinutes(preferences.intervalMinutes - 1);
+                        if (next !== preferences.intervalMinutes) {
+                          triggerSelectionHaptic();
+                          onUpdate({ intervalMinutes: next });
+                        }
+                      }}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.soundPicker.decreaseIntervalAria}
+                      style={[styles.stepperMini, { backgroundColor: colors.surfaceMuted }]}
+                    >
+                      <Minus size={14} color={colors.foreground} />
+                    </Pressable>
+                    <Text style={[styles.stepperValue, { color: colors.foreground }]}>
+                      {m.timer.everyMinutes(preferences.intervalMinutes)}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        const next = clampIntervalMinutes(preferences.intervalMinutes + 1);
+                        if (next !== preferences.intervalMinutes) {
+                          triggerSelectionHaptic();
+                          onUpdate({ intervalMinutes: next });
+                        }
+                      }}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.soundPicker.increaseIntervalAria}
+                      style={[styles.stepperMini, { backgroundColor: colors.surfaceMuted }]}
+                    >
+                      <Plus size={14} color={colors.foreground} />
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={styles.chipRow}>
                 {INTERVAL_PRESETS_MINUTES.map((mins) => {
                   const active = preferences.intervalMinutes === mins;
                   return (
@@ -344,6 +386,7 @@ export function SoundPickerModal({
                   );
                 })}
               </View>
+              </>
             ) : null}
           </View>
 
@@ -440,6 +483,22 @@ const styles = StyleSheet.create({
   },
   headerLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { fontSize: 17, fontWeight: "600" },
+  subLabel: { fontSize: 12, fontWeight: "500" },
+  stepperRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  stepperMini: {
+    width: 28,
+    height: 28,
+    borderRadius: BODHI_RADIUS.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperValue: {
+    fontSize: 13,
+    fontWeight: "600",
+    minWidth: 68,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
+  },
   closeBtn: {
     width: 34,
     height: 34,

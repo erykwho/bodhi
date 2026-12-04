@@ -110,6 +110,9 @@ export const ptBrMessages: Messages = {
     endStrikesThree: "3×",
   },
   presets: {
+    heading: "Presets",
+    deleteConfirmTitle: "Excluir preset?",
+    deleteConfirmBody: (name: string) => `Remover "${name}" dos seus presets?`,
     savePreset: "Salvar preset",
     placeholder: "Nome do preset (ex.: Manhã, Foco)",
     cancelSavingAria: "Cancelar salvamento de preset",

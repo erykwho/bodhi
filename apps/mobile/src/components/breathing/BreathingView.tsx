@@ -1,5 +1,14 @@
 import { useKeepAwake } from "expo-keep-awake";
-import { AlertTriangle, EyeOff, Pause, Play, Square } from "lucide-react-native";
+import {
+  AlertTriangle,
+  EyeOff,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react-native";
 import React, {
   useCallback,
   useEffect,
@@ -9,6 +18,7 @@ import React, {
 } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import {
+  clampBreathingDurationMinutes,
   computeBreathingSnapshot,
   formatBreathingHistoryLabel,
   resolveBreathingRhythm,
@@ -32,6 +42,7 @@ import {
   type RetentionStage,
 } from "@bodhi/core/breathing/types";
 import { MIN_SAVEABLE_EARLY_STOP_SECONDS } from "@bodhi/core/history/stats";
+import type { MeditationSessionItem } from "@bodhi/core/history/types";
 import { BODHI_RADIUS } from "@bodhi/core/theme";
 import {
   formatElapsedDisplay,
@@ -44,13 +55,18 @@ import {
   triggerSelectionHaptic,
   triggerSuccessHaptic,
 } from "../../platform/haptics";
-import { breathingPreferencesStore } from "../../platform/storage";
+import {
+  breathingPreferencesStore,
+  timerPreferencesStore,
+} from "../../platform/storage";
 import { useBodhiData } from "../../state/AppDataContext";
 import { useBodhiI18n } from "../../state/I18nContext";
 import { useBodhiTheme } from "../../state/ThemeContext";
 import { EarlyFinishCard } from "../common/EarlyFinishCard";
+import { SessionCompleteCard } from "../common/SessionCompleteCard";
 import { ZenDimOverlay } from "../common/ZenDimOverlay";
 import { PracticeDial } from "../timer/PracticeDial";
+import { BreathingConfigModal } from "./BreathingConfigModal";
 
 interface BreathingViewProps {
   onContinueToMeditation: () => void;
@@ -77,6 +93,9 @@ export function BreathingView({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [zenDim, setZenDim] = useState(false);
   const [showEarlyFinish, setShowEarlyFinish] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [completedSession, setCompletedSession] =
+    useState<MeditationSessionItem | null>(null);
 
   // Retention state machine
   const [roundIndex, setRoundIndex] = useState(1);
@@ -127,12 +146,23 @@ export function BreathingView({
   }, []);
 
   const finishAndSave = useCallback(
-    async (completed: boolean, actualSec: number, holds: number[] = roundHoldsSec) => {
+    async (
+      completed: boolean,
+      actualSec: number,
+      holds: number[] = roundHoldsSec,
+      note: string | null = null
+    ) => {
       stopAllAudio();
       setZenDim(false);
+      setCompletedSession(null);
       setStatus("completed");
       triggerSuccessHaptic();
-      nativeAudioEngine.playBell("end", 0.8);
+      const timerPrefs = timerPreferencesStore.getSnapshot();
+      nativeAudioEngine.playBellStrikes(
+        timerPrefs.endBell,
+        timerPrefs.endBellStrikes,
+        timerPrefs.bellVolume
+      );
 
       const patternLabel = isRetention
         ? formatRetentionHistoryLabel({
@@ -143,14 +173,16 @@ export function BreathingView({
           })
         : formatBreathingHistoryLabel(prefs.patternId, rhythm);
 
-      await saveSession({
+      const saved = await saveSession({
         mode: "BREATHING",
         breathingPattern: patternLabel,
         plannedDurationSec: isRetention ? null : prefs.durationMinutes * 60,
         actualDurationSec: Math.max(1, actualSec),
         completed,
+        note,
         startedAt: sessionStartedIsoRef.current || undefined,
       });
+      setCompletedSession(saved);
     },
     [
       isRetention,
@@ -177,6 +209,7 @@ export function BreathingView({
     setStage("power");
     setStageElapsedMs(0);
     setRoundHoldsSec([]);
+    setCompletedSession(null);
     setStatus("running");
 
     nativeAudioEngine.unlock({
@@ -233,6 +266,16 @@ export function BreathingView({
       setStatus("idle");
       setElapsedMs(0);
     }
+  };
+
+  const skipPowerToRetention = () => {
+    if (!isRetention || status !== "running" || stage !== "power") return;
+    triggerSelectionHaptic();
+    stageStartEpochRef.current = Date.now();
+    lastStepIndexRef.current = -1;
+    setStage("retention");
+    setStageElapsedMs(0);
+    triggerBreathPhaseHaptic("holdOut", prefs.hapticsEnabled);
   };
 
   const triggerRetentionRecovery = () => {
@@ -416,7 +459,7 @@ export function BreathingView({
       const stats = computeRetentionSummary(roundHoldsSec);
       dialProgress = 1;
       dialPrimary = formatRetentionHoldCompact(stats.longestSec);
-      dialSecondary = `Best ${formatRetentionHoldCompact(stats.longestSec)} · Avg ${formatRetentionHoldCompact(stats.averageSec)}`;
+      dialSecondary = `${m.breathing.bestHoldLabel(formatRetentionHoldCompact(stats.longestSec))} · ${m.breathing.avgHoldLabel(formatRetentionHoldCompact(stats.averageSec))}`;
     } else if (stage === "power") {
       const pSnap = computePowerBreathSnapshot(
         stageElapsedMs,
@@ -455,6 +498,13 @@ export function BreathingView({
       orbScale = Math.max(0, 1 - stageElapsedMs / (RECOVERY_EXHALE_SEC * 1000));
     }
   }
+
+  const stepBreathingDuration = (delta: number) => {
+    const next = clampBreathingDurationMinutes(prefs.durationMinutes + delta);
+    if (next === prefs.durationMinutes) return;
+    triggerSelectionHaptic();
+    breathingPreferencesStore.update({ durationMinutes: next });
+  };
 
   return (
     <View style={styles.container}>
@@ -512,10 +562,22 @@ export function BreathingView({
         </View>
       ) : null}
 
-      {/* Retention tap-to-inhale hint below dial */}
+      {/* Retention tap-to-hold / tap-to-inhale hint below dial */}
+      {isRetention && status === "running" && stage === "power" ? (
+        <Pressable
+          onPress={skipPowerToRetention}
+          accessibilityRole="button"
+          style={[styles.tapInhaleBtn, { backgroundColor: colors.surfaceMuted }]}
+        >
+          <Text style={[styles.tapInhaleText, { color: colors.foreground }]}>
+            {m.breathing.skipToHold}
+          </Text>
+        </Pressable>
+      ) : null}
       {isRetention && status === "running" && stage === "retention" ? (
         <Pressable
           onPress={triggerRetentionRecovery}
+          accessibilityRole="button"
           style={[styles.tapInhaleBtn, { backgroundColor: colors.accentSoft }]}
         >
           <Text style={[styles.tapInhaleText, { color: colors.accent }]}>
@@ -530,7 +592,7 @@ export function BreathingView({
           {!isRetention ? (
             <>
               <View style={styles.chipRow}>
-                {BREATHING_PATTERN_IDS.filter((id) => id !== "custom").map((id) => {
+                {BREATHING_PATTERN_IDS.map((id) => {
                   const active = prefs.patternId === id;
                   return (
                     <Pressable
@@ -538,6 +600,9 @@ export function BreathingView({
                       onPress={() => {
                         triggerSelectionHaptic();
                         breathingPreferencesStore.update({ patternId: id });
+                        if (id === "custom") {
+                          setConfigOpen(true);
+                        }
                       }}
                       style={[
                         styles.chip,
@@ -559,11 +624,7 @@ export function BreathingView({
                           },
                         ]}
                       >
-                        {id === "box"
-                          ? "Box 4-4-4-4"
-                          : id === "4-7-8"
-                            ? "4-7-8"
-                            : "Coherent 5.5"}
+                        {m.breathing.patterns[id]}
                       </Text>
                     </Pressable>
                   );
@@ -571,6 +632,18 @@ export function BreathingView({
               </View>
 
               <View style={styles.chipRow}>
+                <Pressable
+                  onPress={() => stepBreathingDuration(-1)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.breathing.decreaseDurationAria}
+                  style={[
+                    styles.stepperBtn,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Minus size={13} color={colors.foreground} />
+                </Pressable>
                 {BREATHING_DURATIONS.map((mins) => {
                   const active = prefs.durationMinutes === mins;
                   return (
@@ -601,6 +674,18 @@ export function BreathingView({
                     </Pressable>
                   );
                 })}
+                <Pressable
+                  onPress={() => stepBreathingDuration(1)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.breathing.increaseDurationAria}
+                  style={[
+                    styles.stepperBtn,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Plus size={13} color={colors.foreground} />
+                </Pressable>
               </View>
             </>
           ) : (
@@ -672,7 +757,7 @@ export function BreathingView({
                           { color: active ? colors.accent : colors.foreground },
                         ]}
                       >
-                        {b} breaths
+                        {b}
                       </Text>
                     </Pressable>
                   );
@@ -704,7 +789,7 @@ export function BreathingView({
                           { color: active ? colors.accent : colors.foreground },
                         ]}
                       >
-                        {pace}
+                        {m.breathing.paceLabels[pace]}
                       </Text>
                     </Pressable>
                   );
@@ -737,7 +822,7 @@ export function BreathingView({
             </>
           )}
 
-          {/* Cue Mode selector (Breath / Chime / Silent) */}
+          {/* Cue Mode & Configuration Trigger */}
           <View style={styles.chipRow}>
             {BREATHING_CUE_MODES.map((cue: BreathingCueMode) => {
               const active = prefs.cueMode === cue;
@@ -764,16 +849,36 @@ export function BreathingView({
                       { color: active ? colors.accent : colors.foregroundMuted },
                     ]}
                   >
-                    {cue === "tone"
-                      ? "Nasal Cue"
-                      : cue === "chime"
-                        ? "Chime"
-                        : "Silent"}
+                    {m.breathing.cueModes[cue]}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
+
+          <Pressable
+            onPress={() => {
+              triggerSelectionHaptic();
+              setConfigOpen(true);
+            }}
+            accessibilityRole="button"
+            style={[
+              styles.configBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <SlidersHorizontal size={14} color={colors.accent} />
+            <Text style={[styles.configBtnText, { color: colors.foreground }]}>
+              {isRetention
+                ? m.breathing.protocolSummary(
+                    prefs.retention.breathsPerRound,
+                    prefs.retention.recoveryHoldSec
+                  )
+                : `${m.sounds.ambient[prefs.ambientSound]} · ${
+                    prefs.hapticsEnabled ? m.breathing.hapticsShort : m.common.off
+                  }`}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -796,8 +901,38 @@ export function BreathingView({
         </Pressable>
       ) : status === "completed" ? (
         <View style={styles.completeActions}>
+          {isRetention && roundHoldsSec.length > 0 ? (
+            <View style={styles.chipRow}>
+              {roundHoldsSec.map((sec, idx) => (
+                <View
+                  key={`${idx}-${sec}`}
+                  style={[
+                    styles.roundTag,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.roundTagText,
+                      { color: colors.foregroundMuted },
+                    ]}
+                  >
+                    {m.breathing.roundHoldTag(
+                      idx + 1,
+                      formatRetentionHoldCompact(sec)
+                    )}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           <Pressable
             onPress={() => {
+              setCompletedSession(null);
               setStatus("idle");
               onContinueToMeditation();
             }}
@@ -812,14 +947,20 @@ export function BreathingView({
               {m.breathing.continueToOpenMeditation}
             </Text>
           </Pressable>
-          <Pressable
-            onPress={() => setStatus("idle")}
-            style={[styles.secondaryBtn, { backgroundColor: colors.surfaceMuted }]}
-          >
-            <Text style={[styles.secondaryBtnText, { color: colors.foreground }]}>
-              {m.timer.repeat}
-            </Text>
-          </Pressable>
+
+          <SessionCompleteCard
+            key={completedSession?.id ?? "breathing-complete"}
+            session={completedSession}
+            onRepeat={() => {
+              setCompletedSession(null);
+              setStatus("idle");
+              startSession();
+            }}
+            onDone={() => {
+              setCompletedSession(null);
+              setStatus("idle");
+            }}
+          />
         </View>
       ) : (
         <View style={styles.activeControls}>
@@ -877,13 +1018,26 @@ export function BreathingView({
         onWake={() => setZenDim(false)}
       />
 
+      <BreathingConfigModal
+        visible={configOpen}
+        preferences={prefs}
+        isRetention={isRetention}
+        onUpdate={(patch) => breathingPreferencesStore.update(patch)}
+        onClose={() => setConfigOpen(false)}
+      />
+
       <EarlyFinishCard
         visible={showEarlyFinish}
         elapsedLabel={formatElapsedDisplay(elapsedMs)}
         canSave={Boolean(user)}
-        onSave={() => {
+        onSave={(note) => {
           setShowEarlyFinish(false);
-          void finishAndSave(false, Math.floor(elapsedMs / 1000));
+          void finishAndSave(
+            false,
+            Math.floor(elapsedMs / 1000),
+            roundHoldsSec,
+            note
+          );
         }}
         onDiscard={() => {
           setShowEarlyFinish(false);
@@ -925,6 +1079,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: BODHI_RADIUS.full,
+  },
+  stepperBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  configBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+  },
+  configBtnText: { fontSize: 12, fontWeight: "500" },
+  roundTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: BODHI_RADIUS.full,
+    borderWidth: 1,
+  },
+  roundTagText: {
+    fontSize: 12,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   tapInhaleText: {
     fontSize: 14,

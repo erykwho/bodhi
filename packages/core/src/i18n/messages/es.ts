@@ -110,6 +110,9 @@ export const esMessages: Messages = {
     endStrikesThree: "3×",
   },
   presets: {
+    heading: "Presets",
+    deleteConfirmTitle: "¿Eliminar preset?",
+    deleteConfirmBody: (name: string) => `¿Quitar "${name}" de tus presets?`,
     savePreset: "Guardar preset",
     placeholder: "Nombre del preset (ej.: Mañana, Enfoque)",
     cancelSavingAria: "Cancelar guardado de preset",
