@@ -39,9 +39,13 @@ import type { SessionUserSummary } from "@/lib/auth";
 import { saveMeditationSession } from "@/lib/history/client";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {
+  cacheGuidedPlaylists,
+  cacheGuidedTrackList,
+} from "@/lib/offline/audio-cache";
+import {
+  drainPendingSessionQueue,
   isPendingSessionId,
   mergeSessionsWithPending,
-  pendingSessionToPayload,
   readCachedHistory,
   readPendingSessions,
   removePendingSession,
@@ -49,7 +53,12 @@ import {
 } from "@/lib/offline/queue";
 import { useOnlineStatus } from "@/lib/offline/use-network-status";
 import { getTimerPreferencesSnapshot } from "@/lib/timer/preferences";
-import type { TimerPresetItem } from "@/lib/timer/presets";
+import {
+  readLocalPresets,
+  writeLocalPresets,
+  type TimerPresetItem,
+} from "@/lib/timer/presets";
+import { sortTracksWithFavoritesFirst } from "@/lib/tracks/reorder";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 
 interface BodhiShellProps {
@@ -95,6 +104,8 @@ function BodhiShellContent({
     goBack,
   } = useAppNavigation();
 
+  const userId = user?.id ?? null;
+  const isAuthenticated = Boolean(user);
   const mode = route.tab;
   const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   const [isReordering, setIsReordering] = useState<boolean>(false);
@@ -102,10 +113,34 @@ function BodhiShellContent({
     useState<boolean>(false);
   const [dismissedError, setDismissedError] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [tracks, setTracks] = useState<FavoriteTrackItem[]>(() =>
+    sortTracksWithFavoritesFirst(initialTracks)
+  );
+  const [playlists, setPlaylists] =
+    useState<TrackPlaylistItem[]>(initialPlaylists);
+  const [presets, setPresets] = useState<TimerPresetItem[]>(initialPresets);
   const [sessions, setSessions] =
     useState<MeditationSessionItem[]>(initialSessions);
 
   const syncingRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+  const activeUserIdRef = useRef<string | null>(userId);
+  const isOnlineRef = useRef<boolean>(isOnline);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeUserIdRef.current = userId;
+  }, [userId]);
+
+  useEffect(() => {
+    isOnlineRef.current = isOnline;
+  }, [isOnline]);
 
   const selectTab = useCallback(
     (nextTab: AppTab, swipeTransition?: "slide-from-left" | "slide-from-right") => {
@@ -143,7 +178,6 @@ function BodhiShellContent({
 
   // Hydrate locally queued pending sessions & offline history cache for the signed-in user
   useEffect(() => {
-    const userId = user?.id;
     if (!userId) return;
 
     let cancelled = false;
@@ -169,13 +203,47 @@ function BodhiShellContent({
     return () => {
       cancelled = true;
     };
-  }, [initialSessions, user?.id]);
+  }, [initialSessions, userId]);
+
+  // Hydrate local presets once when signed out or when cloud presets are empty,
+  // and mirror cloud presets locally without overwriting edits across tab switches.
+  useEffect(() => {
+    let cancelled = false;
+    if (isAuthenticated && initialPresets.length > 0) {
+      writeLocalPresets(initialPresets);
+      return;
+    }
+
+    const local = readLocalPresets();
+    if (local.length > 0 && initialPresets.length === 0) {
+      queueMicrotask(() => {
+        if (!cancelled) {
+          setPresets(local);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPresets, isAuthenticated]);
+
+  // Cache authoritative guided tracks & playlists locally when online and not dragging
+  useEffect(() => {
+    if (!isOnline || !isAuthenticated || isReordering) return;
+    cacheGuidedTrackList(tracks);
+  }, [isAuthenticated, isOnline, isReordering, tracks]);
+
+  useEffect(() => {
+    if (!isOnline || !isAuthenticated || isReordering) return;
+    cacheGuidedPlaylists(playlists);
+  }, [isAuthenticated, isOnline, isReordering, playlists]);
 
   // Persist synced history to local cache whenever sessions change
   useEffect(() => {
-    if (!user?.id) return;
-    writeCachedHistory(user.id, sessions);
-  }, [sessions, user?.id]);
+    if (!userId) return;
+    writeCachedHistory(userId, sessions);
+  }, [sessions, userId]);
 
   const pendingCount = useMemo(
     () =>
@@ -185,72 +253,70 @@ function BodhiShellContent({
     [sessions]
   );
 
-  // Automatically flush queued offline sessions when connection returns
+  const hasPending = pendingCount > 0;
+
+  // Automatically flush queued offline sessions when connection returns.
+  // Never cancel an in-flight pass when `hasPending` flips true -> false;
+  // cancellation is tracked strictly via mountedRef / activeUserIdRef / isOnlineRef.
   useEffect(() => {
-    if (!isOnline || !user?.id || pendingCount === 0 || syncingRef.current) {
+    if (!isOnline || !userId || !hasPending || syncingRef.current) {
       return;
     }
 
-    const userId = user.id;
     const pendingList = readPendingSessions(userId);
     if (pendingList.length === 0) return;
 
-    let cancelled = false;
     syncingRef.current = true;
+    const targetUserId = userId;
+
+    const shouldContinue = () =>
+      mountedRef.current &&
+      activeUserIdRef.current === targetUserId &&
+      isOnlineRef.current &&
+      navigator.onLine !== false;
 
     const flushQueue = async () => {
       await Promise.resolve();
-      if (cancelled) {
+      if (!shouldContinue()) {
         syncingRef.current = false;
         return;
       }
       setIsSyncing(true);
 
       try {
-        // Sync oldest first to preserve chronological order
-        const chronological = [...pendingList].reverse();
-        for (const pendingItem of chronological) {
-          if (cancelled || navigator.onLine === false) break;
-
-          const synced = await saveMeditationSession(
-            pendingSessionToPayload(pendingItem),
-            null
-          );
-          if (synced && !isPendingSessionId(synced.id)) {
-            removePendingSession(userId, pendingItem.id);
-            if (!cancelled) {
-              setSessions((prev) =>
-                mergeSessionsWithPending(
-                  [
-                    synced,
-                    ...prev.filter(
-                      (item) =>
-                        item.id !== pendingItem.id &&
-                        item.id !== synced.id &&
-                        !item.pendingSync &&
-                        !isPendingSessionId(item.id)
-                    ),
-                  ],
-                  readPendingSessions(userId)
-                )
-              );
-            }
-          }
-        }
+        await drainPendingSessionQueue({
+          queue: { readPendingSessions, removePendingSession },
+          userId: targetUserId,
+          shouldContinue,
+          syncSession: (payload) => saveMeditationSession(payload, null),
+          onItemSynced: (pendingItem, synced, remainingPending) => {
+            setSessions((prev) =>
+              mergeSessionsWithPending(
+                [
+                  synced,
+                  ...prev.filter(
+                    (item) =>
+                      item.id !== pendingItem.id &&
+                      item.id !== synced.id &&
+                      !item.pendingSync &&
+                      !isPendingSessionId(item.id)
+                  ),
+                ],
+                remainingPending
+              )
+            );
+          },
+        });
       } finally {
         syncingRef.current = false;
-        if (!cancelled) {
+        if (mountedRef.current) {
           setIsSyncing(false);
         }
       }
     };
 
     void flushQueue();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOnline, pendingCount, user?.id]);
+  }, [hasPending, isOnline, userId]);
 
   const handleSessionSaved = useCallback((saved: MeditationSessionItem) => {
     setSessions((prev) => [
@@ -498,10 +564,11 @@ function BodhiShellContent({
           <main className="flex flex-1 flex-col justify-between gap-4 py-4">
             {mode === "timer" && (
               <MeditationTimer
-                isAuthenticated={Boolean(user)}
-                userId={user?.id ?? null}
+                isAuthenticated={isAuthenticated}
+                userId={userId}
                 isOnline={isOnline}
-                initialPresets={initialPresets}
+                presets={presets}
+                onPresetsChange={setPresets}
                 onSessionActiveChange={setIsSessionActive}
                 onSessionSaved={handleSessionSaved}
                 onSessionUpdated={handleSessionUpdated}
@@ -511,8 +578,10 @@ function BodhiShellContent({
               <GuidedTracks
                 user={user}
                 authConfigured={authConfigured}
-                initialTracks={initialTracks}
-                initialPlaylists={initialPlaylists}
+                tracks={tracks}
+                playlists={playlists}
+                onTracksChange={setTracks}
+                onPlaylistsChange={setPlaylists}
                 isOnline={isOnline}
                 onSwitchToTimer={() => selectTab("timer")}
                 onSessionActiveChange={setIsSessionActive}

@@ -68,6 +68,20 @@ const SOUNDCLOUD_RESERVED_SEGMENTS = new Set([
 ]);
 
 /**
+ * Returns true if the unknown value is a supported TrackProviderType.
+ */
+export function isValidTrackProvider(
+  value: unknown
+): value is TrackProviderType {
+  return (
+    value === "YOUTUBE" ||
+    value === "SOUNDCLOUD" ||
+    value === "DIRECT_AUDIO" ||
+    value === "GOOGLE_DRIVE"
+  );
+}
+
+/**
  * Returns true for track providers played natively through HTML5 `<audio>`
  * and eligible for local offline caching in `bodhi-user-audio-v1`.
  */

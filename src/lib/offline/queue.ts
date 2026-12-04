@@ -8,12 +8,16 @@ import type { KeyValueStorage } from "@bodhi/core/offline/storage";
 export {
   buildPendingSession,
   createOfflineSessionQueue,
+  drainPendingSessionQueue,
   HISTORY_CACHE_KEY_PREFIX,
   isPendingSessionId,
   mergeSessionsWithPending,
+  parseCachedSessions,
   PENDING_SESSION_PREFIX,
   PENDING_STORAGE_KEY_PREFIX,
   pendingSessionToPayload,
+  type DrainPendingSessionsOptions,
+  type DrainPendingSessionsResult,
   type OfflineSessionQueue,
 } from "@bodhi/core/offline/queue";
 

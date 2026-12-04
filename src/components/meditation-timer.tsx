@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useRef,
@@ -82,7 +84,6 @@ import {
   updateTimerPreferences,
 } from "@/lib/timer/preferences";
 import {
-  readLocalPresets,
   writeLocalPresets,
   type TimerPresetItem,
 } from "@/lib/timer/presets";
@@ -106,7 +107,8 @@ interface MeditationTimerProps {
   isAuthenticated?: boolean;
   userId?: string | null;
   isOnline?: boolean;
-  initialPresets?: TimerPresetItem[];
+  presets: TimerPresetItem[];
+  onPresetsChange: Dispatch<SetStateAction<TimerPresetItem[]>>;
   onSessionActiveChange?: (active: boolean) => void;
   onSessionSaved?: (session: MeditationSessionItem) => void;
   onSessionUpdated?: (session: MeditationSessionItem) => void;
@@ -116,7 +118,8 @@ export function MeditationTimer({
   isAuthenticated = false,
   userId = null,
   isOnline = true,
-  initialPresets = [],
+  presets,
+  onPresetsChange: setPresets,
   onSessionActiveChange,
   onSessionSaved,
   onSessionUpdated,
@@ -165,7 +168,6 @@ export function MeditationTimer({
     useState<SoundSheetSlot | null>(null);
 
   // V5 Practice Presets & Zen Dim Mode
-  const [presets, setPresets] = useState<TimerPresetItem[]>(initialPresets);
   const [isSavingPreset, setIsSavingPreset] = useState<boolean>(false);
   const [isDimmed, setIsDimmed] = useState<boolean>(false);
 
@@ -180,26 +182,6 @@ export function MeditationTimer({
     durationInputRef.current?.focus();
     durationInputRef.current?.select();
   }, [isEditingDuration]);
-
-  // Hydrate local presets when signed out or offline, and cache cloud presets locally
-  useEffect(() => {
-    let cancelled = false;
-    if (isAuthenticated && initialPresets.length > 0) {
-      writeLocalPresets(initialPresets);
-      return;
-    }
-    const local = readLocalPresets();
-    if (local.length > 0 && initialPresets.length === 0) {
-      queueMicrotask(() => {
-        if (!cancelled) {
-          setPresets(local);
-        }
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [initialPresets, isAuthenticated]);
 
   // Active session state
   const [phase, setPhase] = useState<TimerPhase>("idle");
@@ -1114,7 +1096,7 @@ export function MeditationTimer({
         setIsSavingPreset(false);
       }
     },
-    [isAuthenticated, isOnline, prefs]
+    [isAuthenticated, isOnline, prefs, setPresets]
   );
 
   const handleDeletePreset = useCallback(
@@ -1132,7 +1114,7 @@ export function MeditationTimer({
         return next;
       });
     },
-    [isAuthenticated, isOnline]
+    [isAuthenticated, isOnline, setPresets]
   );
 
   return (

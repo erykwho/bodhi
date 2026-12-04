@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
@@ -55,8 +57,6 @@ import {
 import type { SessionUserSummary } from "@/lib/auth";
 import type { MeditationSessionItem } from "@/lib/history/types";
 import {
-  cacheGuidedPlaylists,
-  cacheGuidedTrackList,
   formatBytesLabel,
   getGuidedAutoAdvanceServerSnapshot,
   getGuidedAutoAdvanceSnapshot,
@@ -133,8 +133,10 @@ interface DragSession {
 interface GuidedTracksProps {
   user: SessionUserSummary | null;
   authConfigured: boolean;
-  initialTracks: FavoriteTrackItem[];
-  initialPlaylists?: TrackPlaylistItem[];
+  tracks: FavoriteTrackItem[];
+  playlists: TrackPlaylistItem[];
+  onTracksChange: Dispatch<SetStateAction<FavoriteTrackItem[]>>;
+  onPlaylistsChange: Dispatch<SetStateAction<TrackPlaylistItem[]>>;
   isOnline?: boolean;
   onSwitchToTimer?: () => void;
   onSessionActiveChange: (active: boolean) => void;
@@ -146,8 +148,10 @@ interface GuidedTracksProps {
 export function GuidedTracks({
   user,
   authConfigured,
-  initialTracks,
-  initialPlaylists = [],
+  tracks,
+  playlists,
+  onTracksChange: setTracks,
+  onPlaylistsChange: setPlaylists,
   isOnline = true,
   onSwitchToTimer,
   onSessionActiveChange,
@@ -177,11 +181,6 @@ export function GuidedTracks({
   const activeTrackId: string | null =
     route.tab === "guided" ? route.trackId : null;
 
-  const [tracks, setTracks] = useState<FavoriteTrackItem[]>(() =>
-    sortTracksWithFavoritesFirst(initialTracks)
-  );
-  const [playlists, setPlaylists] =
-    useState<TrackPlaylistItem[]>(initialPlaylists);
   // Track explicit queue autoStart only for Next/Prev clicks; Forward & reload always open ready/paused
   const [playbackAutoStart, setPlaybackAutoStart] = useState<{
     trackId: string;
@@ -254,17 +253,6 @@ export function GuidedTracks({
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
-
-  // Cache track & playlist metadata locally when signed in & online so saved audio stays browsable offline
-  useEffect(() => {
-    if (!isOnline || !isAuthenticated) return;
-    cacheGuidedTrackList(tracks);
-  }, [isAuthenticated, isOnline, tracks]);
-
-  useEffect(() => {
-    if (!isOnline || !isAuthenticated) return;
-    cacheGuidedPlaylists(playlists);
-  }, [isAuthenticated, isOnline, playlists]);
 
   useEffect(() => {
     onReorderingChange?.(draggingId !== null);
@@ -664,6 +652,7 @@ export function GuidedTracks({
       m.guided.errSaveTrack,
       resetForm,
       resolvedMeta,
+      setTracks,
       tagsInput,
       titleInput,
       urlInput,
@@ -739,6 +728,7 @@ export function GuidedTracks({
       editTitleDraft,
       m.guided.errEmptyTitle,
       m.guided.errUpdateTrack,
+      setTracks,
     ]
   );
 
@@ -794,7 +784,7 @@ export function GuidedTracks({
         setTogglingFavoriteIds((prev) => prev.filter((id) => id !== track.id));
       }
     },
-    [m.guided.errFavoriteTrack]
+    [m.guided.errFavoriteTrack, setTracks]
   );
 
   const handleDeleteTrack = useCallback(
@@ -821,7 +811,7 @@ export function GuidedTracks({
         setDeletingId(null);
       }
     },
-    [m.guided.errDeleteTrack]
+    [m.guided.errDeleteTrack, setPlaylists, setTracks]
   );
 
   const handleCreatePlaylist = useCallback(
@@ -873,20 +863,27 @@ export function GuidedTracks({
       newPlaylistDescription,
       newPlaylistName,
       openPlaylistDetail,
+      setPlaylists,
     ]
   );
 
-  const handlePlaylistUpdated = useCallback((updated: TrackPlaylistItem) => {
-    setPlaylists((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item))
-    );
-  }, []);
+  const handlePlaylistUpdated = useCallback(
+    (updated: TrackPlaylistItem) => {
+      setPlaylists((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    },
+    [setPlaylists]
+  );
 
-  const handlePlaylistCreated = useCallback((created: TrackPlaylistItem) => {
-    setPlaylists((prev) =>
-      prev.some((item) => item.id === created.id) ? prev : [...prev, created]
-    );
-  }, []);
+  const handlePlaylistCreated = useCallback(
+    (created: TrackPlaylistItem) => {
+      setPlaylists((prev) =>
+        prev.some((item) => item.id === created.id) ? prev : [...prev, created]
+      );
+    },
+    [setPlaylists]
+  );
 
   const handlePlaylistDeleted = useCallback(
     (playlistId: string) => {
@@ -903,7 +900,7 @@ export function GuidedTracks({
         );
       }
     },
-    [navigate, openPlaylistId]
+    [navigate, openPlaylistId, setPlaylists]
   );
 
   const handleImportResult = useCallback(
@@ -939,7 +936,7 @@ export function GuidedTracks({
         )
       );
     },
-    [m.guided.playlists, openPlaylistDetail]
+    [m.guided.playlists, openPlaylistDetail, setPlaylists, setTracks]
   );
 
   const handleOpenImportWithUrl = useCallback(
@@ -1000,7 +997,7 @@ export function GuidedTracks({
         setErrorMessage(m.guided.errReorderTracks);
       }
     },
-    [m.guided.errReorderTracks]
+    [m.guided.errReorderTracks, setTracks]
   );
 
   const activateDrag = useCallback((session: DragSession) => {
@@ -1056,7 +1053,7 @@ export function GuidedTracks({
         void persistTrackOrder(currentTracks, initialTracksSnapshot);
       }
     },
-    [persistTrackOrder]
+    [persistTrackOrder, setTracks]
   );
 
   useEffect(() => {
@@ -1166,7 +1163,7 @@ export function GuidedTracks({
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerCancel);
     };
-  }, [activateDrag, endDrag]);
+  }, [activateDrag, endDrag, setTracks]);
 
   // Lock touch scrolling and text selection only while a drag is actively in progress
   useEffect(() => {

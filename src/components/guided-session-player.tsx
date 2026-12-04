@@ -149,42 +149,87 @@ declare global {
   }
 }
 
-function loadScriptOnce(src: string, id: string): Promise<void> {
+const SCRIPT_LOAD_TIMEOUT_MS = 10_000;
+
+function loadScriptOnce(
+  src: string,
+  id: string,
+  timeoutMs: number = SCRIPT_LOAD_TIMEOUT_MS
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.getElementById(id) as HTMLScriptElement | null;
-    if (existing) {
-      if (existing.dataset.loaded === "true") {
-        resolve();
-        return;
-      }
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener(
-        "error",
-        () => reject(new Error(`Failed to load ${src}`)),
-        { once: true }
-      );
+    if (existing?.dataset.loaded === "true") {
+      resolve();
       return;
     }
 
-    const script = document.createElement("script");
-    script.id = id;
-    script.src = src;
-    script.async = true;
-    script.addEventListener(
-      "load",
-      () => {
-        script.dataset.loaded = "true";
-        resolve();
-      },
-      { once: true }
-    );
-    script.addEventListener(
-      "error",
-      () => reject(new Error(`Failed to load ${src}`)),
-      { once: true }
-    );
-    document.head.appendChild(script);
+    const script = existing ?? document.createElement("script");
+    let settled = false;
+
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      script.removeEventListener("load", handleLoad);
+      script.removeEventListener("error", handleError);
+    };
+
+    const handleLoad = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.dataset.loaded = "true";
+      resolve();
+    };
+
+    const handleError = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.remove();
+      reject(new Error(`Failed to load ${src}`));
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.remove();
+      reject(new Error(`Timed out loading ${src}`));
+    }, timeoutMs);
+
+    script.addEventListener("load", handleLoad, { once: true });
+    script.addEventListener("error", handleError, { once: true });
+
+    if (!existing) {
+      script.id = id;
+      script.src = src;
+      script.async = true;
+      document.head.appendChild(script);
+    }
   });
+}
+
+const ytApiWaiters = new Set<{
+  resolve: (yt: YouTubeAPI) => void;
+  reject: (err: Error) => void;
+}>();
+let ytReadyHookInstalled = false;
+
+function ensureYouTubeReadyHook(): void {
+  if (ytReadyHookInstalled) return;
+  ytReadyHookInstalled = true;
+  const previousReady = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    previousReady?.();
+    const waiters = Array.from(ytApiWaiters);
+    ytApiWaiters.clear();
+    for (const waiter of waiters) {
+      if (window.YT?.Player) {
+        waiter.resolve(window.YT);
+      } else {
+        waiter.reject(new Error("YouTube IFrame API unavailable"));
+      }
+    }
+  };
 }
 
 function loadYouTubeApi(): Promise<YouTubeAPI> {
@@ -194,20 +239,50 @@ function loadYouTubeApi(): Promise<YouTubeAPI> {
       return;
     }
 
-    const previousReady = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      previousReady?.();
-      if (window.YT?.Player) {
-        resolve(window.YT);
-      } else {
-        reject(new Error("YouTube IFrame API unavailable"));
-      }
+    ensureYouTubeReadyHook();
+
+    let settled = false;
+    const settleResolve = (yt: YouTubeAPI) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(readyTimeoutId);
+      ytApiWaiters.delete(waiter);
+      resolve(yt);
     };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(readyTimeoutId);
+      ytApiWaiters.delete(waiter);
+      reject(err);
+    };
+
+    const waiter = { resolve: settleResolve, reject: settleReject };
+    ytApiWaiters.add(waiter);
+
+    const readyTimeoutId = window.setTimeout(() => {
+      if (window.YT?.Player) {
+        settleResolve(window.YT);
+        return;
+      }
+      document.getElementById("bodhi-youtube-iframe-api")?.remove();
+      settleReject(new Error("Timed out waiting for YouTube IFrame API"));
+    }, SCRIPT_LOAD_TIMEOUT_MS);
 
     void loadScriptOnce(
       "https://www.youtube.com/iframe_api",
       "bodhi-youtube-iframe-api"
-    ).catch(reject);
+    )
+      .then(() => {
+        if (window.YT?.Player) {
+          settleResolve(window.YT);
+        }
+      })
+      .catch((err) => {
+        settleReject(
+          err instanceof Error ? err : new Error("Failed to load YouTube API")
+        );
+      });
   });
 }
 

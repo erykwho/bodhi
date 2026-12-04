@@ -1,6 +1,7 @@
 import {
   GUIDED_AUTO_ADVANCE_STORAGE_KEY,
   parseCachedPlaylists,
+  parseCachedTracks,
   parseGuidedAutoAdvancePreference,
 } from "@/lib/tracks/playlists";
 import { isAudioStreamProvider } from "@/lib/tracks/providers";
@@ -69,21 +70,7 @@ function parseSnapshot(raw: string | null): OfflineGuidedSnapshot {
   if (!raw) return EMPTY_SNAPSHOT;
   try {
     const parsed = JSON.parse(raw) as Partial<OfflineGuidedSnapshot>;
-    const tracks = Array.isArray(parsed.tracks)
-      ? parsed.tracks
-          .filter(
-            (item): item is FavoriteTrackItem =>
-              Boolean(item) &&
-              typeof item.id === "string" &&
-              typeof item.title === "string" &&
-              typeof item.url === "string"
-          )
-          .map((item) => ({
-            ...item,
-            tags: Array.isArray(item.tags) ? item.tags : [],
-            isFavorite: Boolean(item.isFavorite),
-          }))
-      : [];
+    const tracks = parseCachedTracks(parsed.tracks);
     const playlists = parseCachedPlaylists(parsed.playlists);
     const savedAudio: Record<string, SavedOfflineAudioMeta> = {};
     if (parsed.savedAudio && typeof parsed.savedAudio === "object") {

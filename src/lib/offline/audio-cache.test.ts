@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseCachedTracks } from "@/lib/tracks/playlists";
 import type { FavoriteTrackItem, TrackPlaylistItem } from "@/lib/tracks/types";
 import {
   OFFLINE_GUIDED_AUDIO_CACHE_NAME,
@@ -266,5 +267,70 @@ describe("offline guided audio cache", () => {
     expect(meta.bytes).toBe(4);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getOfflineGuidedSnapshot().savedAudio[driveTrack.id]?.bytes).toBe(4);
+  });
+
+  it("drops corrupted or incomplete entries and normalizes fields in parseCachedTracks", () => {
+    expect(parseCachedTracks(null)).toEqual([]);
+    expect(parseCachedTracks("invalid")).toEqual([]);
+    expect(parseCachedTracks({ id: "not-an-array" })).toEqual([]);
+
+    const parsed = parseCachedTracks([
+      null,
+      123,
+      {
+        id: "missing-provider",
+        title: "Bad",
+        url: "https://example.com/a.mp3",
+        externalId: "a",
+      },
+      {
+        id: "unknown-provider",
+        provider: "SPOTIFY",
+        title: "Unsupported",
+        url: "https://open.spotify.com/track/123",
+        externalId: "123",
+      },
+      {
+        id: "missing-external-id",
+        provider: "YOUTUBE",
+        title: "Missing External",
+        url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "   ",
+      },
+      {
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Morning Meditation",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+        author: "   ",
+        thumbnailUrl: 42,
+        tags: ["Morning", 99, "", "  ", "Focus"],
+        isFavorite: 1,
+      },
+      {
+        // Duplicate ID should be ignored
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Duplicate",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+      },
+    ]);
+
+    expect(parsed).toEqual([
+      {
+        id: "valid-track",
+        provider: "YOUTUBE",
+        title: "Morning Meditation",
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        externalId: "dQw4w9WgXcQ",
+        author: null,
+        thumbnailUrl: null,
+        tags: ["Morning", "Focus"],
+        isFavorite: true,
+        createdAt: new Date(0).toISOString(),
+      },
+    ]);
   });
 });

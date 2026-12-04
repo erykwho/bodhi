@@ -1,4 +1,4 @@
-import { isAudioStreamProvider } from "./providers";
+import { isAudioStreamProvider, isValidTrackProvider } from "./providers";
 import type {
   ExternalPlaylistProviderType,
   FavoriteTrackItem,
@@ -319,6 +319,68 @@ export function removeTrackFromPlaylists(
 export function parseGuidedAutoAdvancePreference(raw: unknown): boolean {
   if (raw === true || raw === "true") return true;
   return false;
+}
+
+/**
+ * Defensively parses cached favorite tracks from local storage (backward-compatible).
+ */
+export function parseCachedTracks(raw: unknown): FavoriteTrackItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: FavoriteTrackItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Partial<FavoriteTrackItem>;
+    if (
+      typeof item.id !== "string" ||
+      item.id.trim().length === 0 ||
+      typeof item.title !== "string" ||
+      item.title.trim().length === 0 ||
+      typeof item.url !== "string" ||
+      item.url.trim().length === 0 ||
+      !isValidTrackProvider(item.provider) ||
+      typeof item.externalId !== "string" ||
+      item.externalId.trim().length === 0
+    ) {
+      continue;
+    }
+
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+
+    const tags = Array.isArray(item.tags)
+      ? item.tags.filter(
+          (tag): tag is string =>
+            typeof tag === "string" && tag.trim().length > 0
+        )
+      : [];
+
+    result.push({
+      id: item.id,
+      provider: item.provider,
+      url: item.url,
+      externalId: item.externalId,
+      title: item.title,
+      author:
+        typeof item.author === "string" && item.author.trim().length > 0
+          ? item.author
+          : null,
+      thumbnailUrl:
+        typeof item.thumbnailUrl === "string" &&
+        item.thumbnailUrl.trim().length > 0
+          ? item.thumbnailUrl
+          : null,
+      tags,
+      isFavorite: Boolean(item.isFavorite),
+      createdAt:
+        typeof item.createdAt === "string" && item.createdAt.trim().length > 0
+          ? item.createdAt
+          : new Date(0).toISOString(),
+    });
+  }
+
+  return result;
 }
 
 /**
